@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "keel-harness"
+name = "greenlatch"
 version = "0.1.0"
 description = "One harness for every coding agent: tasks stay failed until your checks pass."
 readme = "README.md"
@@ -13,13 +13,13 @@ authors = [{ name = "Mayank Joshi" }]
 dependencies = []
 
 [project.scripts]
-keel = "keel.cli:main"
+greenlatch = "greenlatch.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.8"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/keel"]
+packages = ["src/greenlatch"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

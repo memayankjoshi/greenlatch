@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from keel.gate import CANCEL, ConfigError, Guard, load, matches, run_checks
-from keel.ledger import Ledger
+from greenlatch.gate import CANCEL, ConfigError, Guard, load, matches, run_checks
+from greenlatch.ledger import Ledger
 
 
 def py(tmp_path, name, code):
@@ -21,7 +21,7 @@ def py(tmp_path, name, code):
 # ---------------------------------------------------------------- config
 
 def write(tmp_path, text):
-    (tmp_path / "keel.toml").write_text(text, encoding="utf-8")
+    (tmp_path / "greenlatch.toml").write_text(text, encoding="utf-8")
     return load(tmp_path)
 
 
@@ -78,7 +78,7 @@ thaw = ["tests/test_login.py"]
     ("[[task]]\nid = 'a'\ngoal = 'g'\ncheck = ''", "check"),
     ("[[task]]\nid = 'a'\ngoal = 'g'\nextra = 1", "extra"),
     ("[[task]]\nid = 'a'", "goal"),
-    ("not toml [", "keel.toml"),
+    ("not toml [", "greenlatch.toml"),
 ])
 def test_config_errors_name_the_key(tmp_path, text, key):
     with pytest.raises(ConfigError, match=key):
@@ -229,8 +229,8 @@ def test_thawed_file_kept_and_pycache_ignored(tmp_path):
     ("a/__tests__/b/c.js", "**/__tests__/**", True),
     ("src/FooTest.java", "**/*Test.java", True),
     ("jest.config.mjs", "jest.config.*", True),
-    ("keel.toml", "keel.toml", True),
-    ("keel_toml", "keel.toml", False),
+    ("greenlatch.toml", "greenlatch.toml", True),
+    ("greenlatch_toml", "greenlatch.toml", False),
     ("a.b", "a?b", True),
     ("a/b", "a?b", False),
 ])
@@ -239,10 +239,10 @@ def test_glob_table(path, glob, expected):
 
 
 def test_default_frozen_covers_common_layouts():
-    from keel.gate import DEFAULT_FROZEN
+    from greenlatch.gate import DEFAULT_FROZEN
 
     paths = ["tests/x.py", "pkg/test_x.py", "a/b_test.go", "src/a.spec.ts", "conftest.py"]
-    for path in [*paths, "keel.toml", "x/__snapshots__/a.snap"]:
+    for path in [*paths, "greenlatch.toml", "x/__snapshots__/a.snap"]:
         assert matches(path, DEFAULT_FROZEN), path
     assert not matches("src/app.py", DEFAULT_FROZEN)
 

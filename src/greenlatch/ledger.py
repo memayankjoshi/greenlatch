@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-STATE_DIR = ".keel"
+STATE_DIR = ".greenlatch"
 GENESIS = "0" * 64
 
 

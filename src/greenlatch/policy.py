@@ -27,7 +27,7 @@ _HOME_SECRETS = (".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube",
                  ".docker/config.json", ".netrc", ".npmrc", ".pypirc", ".config/gh",
                  ".git-credentials", ".codex/auth.json", ".claude/.credentials.json",
                  ".local/share/opencode/auth.json", ".gemini/oauth_creds.json")
-_LOST = Path(os.sep + "keel-unknown-cwd")  # stands in for a working dir we cannot work out
+_LOST = Path(os.sep + "greenlatch-unknown-cwd")  # stands in for a working dir we cannot work out
 _CD = {"cd", "chdir", "set-location", "sl", "pushd", "popd"}
 _SUBST = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 _HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^']*)'|\"([^\"]*)\"|\\?([^\s;|&<>()'\"]+))")
@@ -165,8 +165,10 @@ def _write_reason(raw: str, root: Path, rules: Rules, source: bool = False,
             return None
         return f"`{raw}` is outside the workspace; write inside it or in the temp dir."
     rel = _f(p).relative_to(_f(root))
-    if ".git" in rel.parts or rel.parts[:1] == (".keel",) or rel.parts == ("keel.toml",):
-        return "`.git/`, `.keel/` and `keel.toml` are off limits; use git commands or ask the user."
+    own = rel.parts[:1] == (".greenlatch",) or rel.parts == ("greenlatch.toml",)
+    if ".git" in rel.parts or own:
+        return ("`.git/`, `.greenlatch/` and `greenlatch.toml` are off limits; "
+                "use git commands or ask the user.")  # fmt: skip
     if p.exists() and matches(rel.as_posix(), [g.casefold() if _CI else g for g in rules.frozen]):
         return f"`{raw}` is frozen by policy; ask the user before changing it."
     return None
@@ -515,7 +517,8 @@ def decide(kind: str, value: str, root: Path, rules: Rules = Rules()) -> str | N
     for pat in rules.deny:
         try:
             if re.search(pat, value):
-                return "A deny rule in keel.toml blocks this command; choose a different approach."
+                return ("A deny rule in greenlatch.toml blocks this command; "
+                        "choose a different approach.")  # fmt: skip
         except re.error:
             continue
     destructive = not any(re.fullmatch(a, value) for a in rules.allow)
@@ -530,9 +533,11 @@ LOOP_OWNED = re.compile(
     _G + r"(?:stash\b(?!\s+(?:list|show)\b)|push\b|worktree\b|switch\b|checkout\s+-[bB]\b"
     r"|config\b(?!\s+(?:--get\S*|--list|-l)\b))"
 )
-LOOP_OWNED_REASON = "keel manages branches, commits and stashes during a run; just edit files."
+LOOP_OWNED_REASON = (
+    "greenlatch manages branches, commits and stashes during a run; just edit files."
+)
 
 
 def loop_owned(command: str) -> str | None:
-    """Extra rule for agents inside `keel run`: why this git command is keel's job, or None."""
+    """Extra rule for agents inside a run: why this git command is not theirs, or None."""
     return LOOP_OWNED_REASON if LOOP_OWNED.search(command) else None

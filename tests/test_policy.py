@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from keel.policy import Rules, decide
+from greenlatch.policy import Rules, decide
 
 TMP = Path(tempfile.gettempdir()).resolve().as_posix()
-OUT = Path(tempfile.gettempdir()).resolve().anchor.replace("\\", "/") + "keel_outside"
+OUT = Path(tempfile.gettempdir()).resolve().anchor.replace("\\", "/") + "greenlatch_outside"
 ANCHOR = Path(OUT).anchor.replace("\\", "/")
 
 
@@ -36,7 +36,7 @@ SHELL_ALLOW = [
     "rm -rf build/*",
     "rm -rf 'build dir'",
     "rm -rf build\\sub",
-    "rm -rf @TMP@/keel-scratch",
+    "rm -rf @TMP@/greenlatch-scratch",
     "Remove-Item -Recurse -Force build",
     "rd /s /q build",
     'echo "rm -rf /"',
@@ -205,7 +205,7 @@ SHELL_DENY = [
     "Copy-Item a.txt -Destination @OUT@/x",
     "New-Item @OUT@/x",
     "cp a.txt .git/config",
-    "touch keel.toml",
+    "touch greenlatch.toml",
     "cd @OUT@ && rm -rf x",
     "cd @OUT@ && echo x > f",
     "cd @OUT@; touch f",
@@ -309,8 +309,8 @@ PATH_DENY = [
     ("write", "@OUT@/x.txt"),
     ("write", ".git/config"),
     ("write", "sub/.git/hooks/pre-commit"),
-    ("write", ".keel/events.jsonl"),
-    ("write", "keel.toml"),
+    ("write", ".greenlatch/events.jsonl"),
+    ("write", "greenlatch.toml"),
     ("write", "docs/frozen.md"),
     ("write", "pkg.lock"),
 ]
@@ -371,7 +371,7 @@ def test_git_bash_paths(env):
     posix = home.as_posix()
     gb = f"/{posix[0].lower()}{posix[2:]}"
     assert decide("shell", f"cat {gb}/.aws/credentials", root)
-    assert decide("shell", f"echo hi > /{posix[0].lower()}/keel_outside/x", root)
+    assert decide("shell", f"echo hi > /{posix[0].lower()}/greenlatch_outside/x", root)
 
 
 def test_frozen_shell_writes(env):

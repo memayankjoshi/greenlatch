@@ -6,14 +6,14 @@ import subprocess
 
 import pytest
 
-from keel.hook import main
+from greenlatch.hook import main
 
 HOSTS = ("claude", "codex", "agy", "opencode")
 
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.delenv("KEEL_MODE", raising=False)
+    monkeypatch.delenv("GREENLATCH_MODE", raising=False)
 
 
 @pytest.fixture
@@ -87,20 +87,20 @@ def test_allow_prints_nothing_interactive(host, proj):
 
 
 def test_edit_mode_agy_approves_and_uses_loop_rules(proj, monkeypatch):
-    monkeypatch.setenv("KEEL_MODE", "edit")
-    (proj / "keel.toml").write_text('[policy]\nfrozen = ["secret_spec.md"]\n')
+    monkeypatch.setenv("GREENLATCH_MODE", "edit")
+    (proj / "greenlatch.toml").write_text('[policy]\nfrozen = ["secret_spec.md"]\n')
     (proj / "secret_spec.md").write_text("x")
     assert call("agy", ok_call("agy", proj))[1] == {"decision": "auto_approve"}
     assert call("claude", ok_call("claude", proj))[1] is None
     edit = pre("claude", "Edit", {"file_path": "secret_spec.md"}, proj)
     assert call("claude", edit)[1] is None  # frozen belongs to the loop's guard in edit mode
-    monkeypatch.delenv("KEEL_MODE")
+    monkeypatch.delenv("GREENLATCH_MODE")
     assert call("claude", edit)[1]["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 @pytest.mark.parametrize("mode", ["read", "web"])
 def test_read_mode_denies_shell_and_writes(mode, proj, monkeypatch):
-    monkeypatch.setenv("KEEL_MODE", mode)
+    monkeypatch.setenv("GREENLATCH_MODE", mode)
     (proj / "a.txt").write_text("x")
     for tool, args in (("Bash", {"command": "ls"}), ("Write", {"file_path": "n.txt"}),
                        ("Edit", {"file_path": "a.txt"})):  # fmt: skip
@@ -118,9 +118,9 @@ def test_apply_patch_paths_are_checked(proj):
     assert call("codex", pre("codex", "apply_patch", {"command": patch}, proj))[1] is None
 
 
-def test_keel_tools_allowed_unknown_tools_checked(proj):
+def test_greenlatch_tools_allowed_unknown_tools_checked(proj):
     assert (
-        call("claude", pre("claude", "mcp__keel__run", {"command": "git push --force"}, proj))[1]
+        call("claude", pre("claude", "mcp__greenlatch__run", {"command": "git push --force"}, proj))[1]
         is None
     )
     out = call("claude", pre("claude", "mcp__other__thing", {"command": "git push --force"}, proj))[
@@ -143,9 +143,9 @@ def test_garbage_fails_closed(host, raw):
 
 @pytest.mark.parametrize("host", HOSTS)
 def test_invalid_toml_fails_closed(host, proj):
-    (proj / "keel.toml").write_text("[checks\n")
+    (proj / "greenlatch.toml").write_text("[checks\n")
     out = call(host, ok_call(host, proj))[1]
-    assert "keel.toml" in json.dumps(out) and "deny" in json.dumps(out)
+    assert "greenlatch.toml" in json.dumps(out) and "deny" in json.dumps(out)
 
 
 # ---------------------------------------------------------------- stop
@@ -162,7 +162,7 @@ def git(root, *args):
 def repo(tmp_path):
     git(tmp_path, "init", "-q")
     (tmp_path / "a.txt").write_text("1")
-    (tmp_path / "keel.toml").write_text('[checks]\nt = "exit 1"\n')
+    (tmp_path / "greenlatch.toml").write_text('[checks]\nt = "exit 1"\n')
     git(tmp_path, "add", ".")
     git(tmp_path, "commit", "-qm", "i")
     return tmp_path
@@ -175,7 +175,7 @@ def stop(host, root, session="s1"):
 
 
 def events(root, kind):
-    from keel.ledger import Ledger
+    from greenlatch.ledger import Ledger
 
     return list(Ledger(root).events(kind))
 
@@ -183,7 +183,7 @@ def events(root, kind):
 @needs_git
 def test_stop_clean_tree_question_session_not_blocked(repo):
     assert stop("claude", repo) == (0, {}, "")  # no state: records HEAD and passes
-    assert json.loads((repo / ".keel/stop-state.json").read_text())["head"]
+    assert json.loads((repo / ".greenlatch/stop-state.json").read_text())["head"]
     assert stop("claude", repo) == (0, {}, "")
     assert not events(repo, "stop_check")
 
@@ -213,7 +213,7 @@ def test_stop_blocks_then_gives_up_after_three(repo):
 
 @needs_git
 def test_stop_passing_state_is_remembered(repo):
-    (repo / "keel.toml").write_text('[checks]\nt = "exit 0"\n')
+    (repo / "greenlatch.toml").write_text('[checks]\nt = "exit 0"\n')
     (repo / "new.txt").write_text("n")
     assert stop("codex", repo)[1] == {}
     assert stop("codex", repo)[1] == {}
@@ -226,30 +226,30 @@ def test_stop_passing_state_is_remembered(repo):
 @needs_git
 def test_stop_does_nothing_in_loop_mode_or_without_checks(repo, monkeypatch):
     (repo / "a.txt").write_text("2")
-    monkeypatch.setenv("KEEL_MODE", "edit")
+    monkeypatch.setenv("GREENLATCH_MODE", "edit")
     assert stop("claude", repo)[1] == {}
-    monkeypatch.delenv("KEEL_MODE")
-    (repo / "keel.toml").write_text("# nothing\n")
+    monkeypatch.delenv("GREENLATCH_MODE")
+    (repo / "greenlatch.toml").write_text("# nothing\n")
     assert stop("claude", repo)[1] == {}
 
 
 def test_stop_error_never_traps_the_user(proj):
-    (proj / "keel.toml").write_text("[checks\n")
+    (proj / "greenlatch.toml").write_text("[checks\n")
     code, out, err = stop("claude", proj)
     assert (code, out) == (0, {}) and "stop check skipped" in err
 
 
 def test_stop_lets_an_agent_hand_back_to_the_user(proj):
-    (proj / "keel.toml").write_text("[checks]\nbad = \"python -c 'raise SystemExit(1)'\"\n")
+    (proj / "greenlatch.toml").write_text("[checks]\nbad = \"python -c 'raise SystemExit(1)'\"\n")
     (proj / "new.txt").write_text("x")
     base = {"hook_event_name": "Stop", "cwd": str(proj), "session_id": "s9"}
     assert call("claude", base)[1]["decision"] == "block"
-    asked = {**base, "last_assistant_message": "Which one?\n\nKEEL: BLOCKED need a decision"}
+    asked = {**base, "last_assistant_message": "Which one?\n\nGREENLATCH: BLOCKED need a decision"}
     assert call("claude", asked)[1] == {}
 
 
 def test_stop_holds_again_after_giving_up(proj):
-    (proj / "keel.toml").write_text("[checks]\nbad = \"python -c 'raise SystemExit(1)'\"\n")
+    (proj / "greenlatch.toml").write_text("[checks]\nbad = \"python -c 'raise SystemExit(1)'\"\n")
     (proj / "new.txt").write_text("x")
     base = {"hook_event_name": "Stop", "cwd": str(proj), "session_id": "s8"}
     kinds = [bool(call("claude", base)[1]) for _ in range(4)]
@@ -279,12 +279,12 @@ def test_agy_read_tools(proj):
      "git switch main", "git checkout -b new", "git worktree add ../w", "cd a && git stash"],
 )  # fmt: skip
 def test_edit_mode_blocks_git_state_the_loop_owns(cmd, proj, monkeypatch):
-    monkeypatch.setenv("KEEL_MODE", "edit")
+    monkeypatch.setenv("GREENLATCH_MODE", "edit")
     out = call("claude", pre("claude", "Bash", {"command": cmd}, proj))[1]
-    assert "keel manages branches" in out["hookSpecificOutput"]["permissionDecisionReason"]
-    monkeypatch.delenv("KEEL_MODE")
+    assert "greenlatch manages branches" in out["hookSpecificOutput"]["permissionDecisionReason"]
+    monkeypatch.delenv("GREENLATCH_MODE")
     reason = call("claude", pre("claude", "Bash", {"command": cmd}, proj))[1]
-    assert not reason or "keel manages" not in json.dumps(reason)
+    assert not reason or "greenlatch manages" not in json.dumps(reason)
 
 
 @pytest.mark.parametrize(
@@ -293,12 +293,12 @@ def test_edit_mode_blocks_git_state_the_loop_owns(cmd, proj, monkeypatch):
      "git checkout -- a.txt", "git commit -m 'stash the thing'"],
 )  # fmt: skip
 def test_edit_mode_allows_read_only_git(cmd, proj, monkeypatch):
-    monkeypatch.setenv("KEEL_MODE", "edit")
+    monkeypatch.setenv("GREENLATCH_MODE", "edit")
     assert call("claude", pre("claude", "Bash", {"command": cmd}, proj))[1] is None
 
 
 def test_unknown_tools_have_both_path_and_command_checked():
-    from keel.hook import _items
+    from greenlatch.hook import _items
 
     assert _items("exec_command", {"cmd": ["bash", "-lc", "rm -rf ~"]}) == [
         ("shell", "bash -lc 'rm -rf ~'")

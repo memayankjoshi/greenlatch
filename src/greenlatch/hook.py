@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""`keel hook <host>`: the policy gate hosts call before a tool runs, and the check gate at Stop.
+"""`greenlatch hook <host>`: the policy gate hosts call before a tool runs, and the check gate at Stop.
 
 Any failure before a tool runs is a denial (fail closed); any failure at Stop lets the user stop.
 """
@@ -36,8 +36,8 @@ MAX_BLOCKS = 3
 def _items(name: str, args: dict) -> list[tuple[str, str]]:
     """The (kind, value) pairs a tool call amounts to."""
     low = name.lower()
-    if low.startswith("mcp__keel__") or low.startswith("keel_"):
-        return []  # keel's own MCP server applies the policy itself
+    if low.startswith("mcp__greenlatch__") or low.startswith("greenlatch_"):
+        return []  # greenlatch's own MCP server applies the policy itself
     command = next((args[k] for k in ("command", "CommandLine", "cmd") if k in args), None)
     if isinstance(command, list) and all(isinstance(w, str) for w in command):
         command = shlex.join(command)
@@ -53,7 +53,7 @@ def _items(name: str, args: dict) -> list[tuple[str, str]]:
     path = next((args[k] for k in PATH_KEYS if isinstance(args.get(k), str)), None)
     kind = "read" if low in READ else "write"
     items = [(kind, path)] if path else []
-    if isinstance(command, str) and low not in READ | WRITE:  # a tool keel does not know by name
+    if isinstance(command, str) and low not in READ | WRITE:  # a tool greenlatch does not know by name
         items.append(("shell", command))
     return items
 
@@ -74,7 +74,7 @@ def _parse(host: str, data: dict) -> tuple[str, str, str, dict, str]:
 def project_root(cwd: str) -> Path:
     start = Path(cwd or os.getcwd()).resolve()
     for p in (start, *start.parents):
-        if (p / "keel.toml").exists() or (p / ".git").exists():
+        if (p / "greenlatch.toml").exists() or (p / ".git").exists():
             return p
     return start
 
@@ -130,7 +130,7 @@ def _tree_state(root: Path) -> tuple[bool, str, str]:
 
 
 def _state_path(root: Path) -> Path:
-    return root / ".keel" / "stop-state.json"
+    return root / ".greenlatch" / "stop-state.json"
 
 
 def _save(path: Path, state: dict) -> None:
@@ -145,7 +145,7 @@ def _stop(host: str, root: Path, session: str, said: str, stdout, stderr) -> Non
     from .ledger import Ledger
 
     config = gate.load(root)
-    if not config.checks or "KEEL: BLOCKED" in said[-1000:]:  # the agent hands back to the user
+    if not config.checks or "GREENLATCH: BLOCKED" in said[-1000:]:  # the agent hands back to the user
         return _emit(host, stdout, "pass")
     changed, tree, head = _tree_state(root)
     path = _state_path(root)
@@ -176,12 +176,12 @@ def _stop(host: str, root: Path, session: str, said: str, stdout, stderr) -> Non
         return _emit(host, stdout, "pass")
     if gave_up:
         stderr.write(
-            f"keel: check '{result.name}' still fails after {blocks} blocks; letting you stop.\n"
+            f"greenlatch: check '{result.name}' still fails after {blocks} blocks; letting you stop.\n"
         )
         return _emit(host, stdout, "pass")
-    _emit(host, stdout, "block", f"keel check '{result.name}' failed (exit {result.code}). "
+    _emit(host, stdout, "block", f"greenlatch check '{result.name}' failed (exit {result.code}). "
           "Fix the code, not the check. If you need the user first, end with "
-          f"`KEEL: BLOCKED <reason>`.\n{result.output}")  # fmt: skip
+          f"`GREENLATCH: BLOCKED <reason>`.\n{result.output}")  # fmt: skip
 
 
 def _gate(host: str, data: dict, stdout) -> None:
@@ -190,7 +190,7 @@ def _gate(host: str, data: dict, stdout) -> None:
 
     event, tool, session, args, cwd = _parse(host, data)
     root = project_root(cwd)
-    mode = os.environ.get("KEEL_MODE")
+    mode = os.environ.get("GREENLATCH_MODE")
     config = gate.load(root)
     if config.checks and not mode and not _state_path(root).exists():
         _save(
@@ -231,10 +231,10 @@ def main(host: str, stdin, stdout, stderr) -> int:
             raise ValueError("payload is not a JSON object")
         event, _, session, _, cwd = _parse(host, data)
     except Exception as error:  # noqa: BLE001
-        _emit(host, stdout, "deny", f"keel hook could not read the {host} payload: {error}")
+        _emit(host, stdout, "deny", f"greenlatch hook could not read the {host} payload: {error}")
         return 0
     if event in ("Stop", "idle"):
-        if os.environ.get("KEEL_MODE"):
+        if os.environ.get("GREENLATCH_MODE"):
             _emit(host, stdout, "pass")
             return 0
         try:
@@ -247,11 +247,11 @@ def main(host: str, stdin, stdout, stderr) -> int:
                 stderr,
             )
         except Exception as error:  # noqa: BLE001  never trap the user at Stop
-            stderr.write(f"keel: stop check skipped: {error}\n")
+            stderr.write(f"greenlatch: stop check skipped: {error}\n")
             _emit(host, stdout, "pass")
         return 0
     try:
         _gate(host, data, stdout)
     except Exception as error:  # noqa: BLE001
-        _emit(host, stdout, "deny", f"keel hook failed, so the call is blocked: {error}")
+        _emit(host, stdout, "deny", f"greenlatch hook failed, so the call is blocked: {error}")
     return 0

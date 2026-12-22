@@ -3,7 +3,7 @@ import stat
 
 import pytest
 
-from keel.anchors import BadEdit, StaleAnchor, apply, edit_file, render
+from greenlatch.anchors import BadEdit, StaleAnchor, apply, edit_file, render
 
 
 def a(text, n):

@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""`keel init` / `keel remove`: write and undo host configuration, merging into the user's files."""
+"""`greenlatch init` / `greenlatch remove`: write and undo host configuration, merging into the user's files."""
 
 from __future__ import annotations
 
@@ -16,21 +16,21 @@ from importlib import resources
 from pathlib import Path, PureWindowsPath
 
 HOSTS = ("claude", "codex", "agy", "opencode")
-SKILL_DIR = {"claude": ".claude/skills/keel", "codex": ".agents/skills/keel",
-             "agy": ".agents/skills/keel", "opencode": ".agents/skills/keel"}  # fmt: skip
-BLOCK = """<!-- keel:start -->
-## keel
-- Verify with the keel `check` tool (or `keel run`); never claim done on your own word.
-- Never weaken or delete a test to make a check pass, and do not edit keel.toml.
-- If you cannot finish, end with `KEEL: BLOCKED <reason>`.
-- A keel denial says what to do instead; do that.
-<!-- keel:end -->
+SKILL_DIR = {"claude": ".claude/skills/greenlatch", "codex": ".agents/skills/greenlatch",
+             "agy": ".agents/skills/greenlatch", "opencode": ".agents/skills/greenlatch"}  # fmt: skip
+BLOCK = """<!-- greenlatch:start -->
+## greenlatch
+- Verify with the greenlatch `check` tool (or `greenlatch run`); never claim done on your own word.
+- Never weaken or delete a test to make a check pass, and do not edit greenlatch.toml.
+- If you cannot finish, end with `GREENLATCH: BLOCKED <reason>`.
+- A greenlatch denial says what to do instead; do that.
+<!-- greenlatch:end -->
 """
-TOML_START, TOML_END = "# keel:start", "# keel:end"
+TOML_START, TOML_END = "# greenlatch:start", "# greenlatch:end"
 
 
 def _asset(name: str) -> str:
-    return resources.files("keel").joinpath("assets", name).read_text(encoding="utf-8")
+    return resources.files("greenlatch").joinpath("assets", name).read_text(encoding="utf-8")
 
 
 def _read(p: Path) -> str:
@@ -44,7 +44,7 @@ def _write(p: Path, text: str) -> None:
 
 
 def _backup(p: Path) -> None:
-    b = p.with_name(p.name + ".keel-backup")
+    b = p.with_name(p.name + ".greenlatch-backup")
     if p.exists() and not b.exists():
         b.write_bytes(p.read_bytes())
 
@@ -61,36 +61,36 @@ def _sha(text: str) -> str:
 
 
 def _stamp(body: str, comment: str) -> str:
-    """Append a line holding a hash of the body: proof later that keel wrote this file, unedited."""
+    """Append a line holding a hash of the body: proof later that greenlatch wrote this file, unedited."""
     body += "" if body.endswith("\n") else "\n"
-    return body + comment.format("keel:sha=" + _sha(body)) + "\n"
+    return body + comment.format("greenlatch:sha=" + _sha(body)) + "\n"
 
 
 def _owned(text: str) -> bool:
     text = text.replace("\r\n", "\n")  # git may have checked it out with Windows line endings
     body, _, last = text.rstrip("\n").rpartition("\n")
-    m = re.search(r"keel:sha=([0-9a-f]{16})", last)
+    m = re.search(r"greenlatch:sha=([0-9a-f]{16})", last)
     return bool(m) and _sha(body + "\n") == m.group(1)
 
 
 def _runs(v, *tail: str) -> bool:
-    """Does this hook/server entry run keel with these trailing words (e.g. `hook claude`, `mcp`)?"""
+    """Does this hook/server entry run greenlatch with these trailing words (e.g. `hook claude`, `mcp`)?"""
     cmd = v.get("command") if isinstance(v, dict) else None
     words = [cmd] if isinstance(cmd, str) else list(cmd or [])
     words += list(v.get("args") or []) if isinstance(v, dict) else []
     toks = [t for w in words if isinstance(w, str) for t in w.replace('"', " ").split()]
-    return toks[-len(tail) :] == list(tail) and any(PureWindowsPath(t).stem == "keel" for t in toks)
+    return toks[-len(tail) :] == list(tail) and any(PureWindowsPath(t).stem == "greenlatch" for t in toks)
 
 
 def _argv() -> tuple[list[str], str]:
-    if shutil.which("keel"):
-        return ["keel"], "keel (found on PATH, so committed files stay portable)"
-    from .hosts import keel_command
+    if shutil.which("greenlatch"):
+        return ["greenlatch"], "greenlatch (found on PATH, so committed files stay portable)"
+    from .hosts import greenlatch_command
 
-    argv = keel_command()
+    argv = greenlatch_command()
     return (
         argv,
-        f"{sys.executable} (keel is not on PATH; this path is machine-specific, do not commit it)",
+        f"{sys.executable} (greenlatch is not on PATH; this path is machine-specific, do not commit it)",
     )
 
 
@@ -138,11 +138,11 @@ def _json_edit(root: Path, rel: str, change, add: bool) -> str:
         return f"skipped {rel}: {error}; add by hand:\n{_snippet(change)}"
     if data == before:
         return f"unchanged {rel}"
-    b = p.with_name(p.name + ".keel-backup")
+    b = p.with_name(p.name + ".greenlatch-backup")
     if add:
         clean = copy.deepcopy(before)
         change(clean, False)
-        if clean == before:  # no keel content yet: this is the user's original
+        if clean == before:  # no greenlatch content yet: this is the user's original
             _backup(p)
     elif not data and not b.exists() and not p.is_symlink():
         p.unlink()
@@ -167,7 +167,7 @@ def _text_edit(root: Path, rel: str, block: str, add: bool, start: str, end: str
     nl = "\r\n" if "\r\n" in text else "\n"
     block = block.replace("\n", nl)
     pat = re.compile(rf"(\r?\n)?{re.escape(start)}.*?{re.escape(end)}(?:\r?\n)?", re.S)
-    b = p.with_name(p.name + ".keel-backup")
+    b = p.with_name(p.name + ".greenlatch-backup")
     if add:
         new = (
             pat.sub(lambda m: (m.group(1) or "") + block, text, 1)
@@ -176,7 +176,7 @@ def _text_edit(root: Path, rel: str, block: str, add: bool, start: str, end: str
         )
         if new == text:
             return f"unchanged {rel}"
-        if start not in text:  # never back up keel's own content
+        if start not in text:  # never back up greenlatch's own content
             _backup(p)
         _write(p, new)
         return f"{'updated' if text else 'created'} {rel}"
@@ -196,17 +196,17 @@ def _text_edit(root: Path, rel: str, block: str, add: bool, start: str, end: str
 
 
 def _md(root: Path, rel: str, add: bool) -> str:
-    return _text_edit(root, rel, BLOCK, add, "<!-- keel:start -->", "<!-- keel:end -->")
+    return _text_edit(root, rel, BLOCK, add, "<!-- greenlatch:start -->", "<!-- greenlatch:end -->")
 
 
 @_guarded
 def _file(root: Path, rel: str, content: str, add: bool) -> str:
-    """A file keel owns outright. Only ever replaces or deletes a copy it wrote and nobody edited."""
+    """A file greenlatch owns outright. Only ever replaces or deletes a copy it wrote and nobody edited."""
     p = root / rel
     text = _read(p) if p.exists() else None
     if add:
         if text is not None and not _owned(text):
-            return f"skipped {rel}: exists and is not keel's"
+            return f"skipped {rel}: exists and is not greenlatch's"
         if text == content:
             return f"unchanged {rel}"
         _write(p, content)
@@ -214,14 +214,14 @@ def _file(root: Path, rel: str, content: str, add: bool) -> str:
     if text is None:
         return f"unchanged {rel}"
     if not _owned(text):
-        return f"kept {rel}: not written by keel, or edited since"
+        return f"kept {rel}: not written by greenlatch, or edited since"
     p.unlink()
     _prune(root, p)
     return f"deleted {rel}"
 
 
 def _nest(data: dict, path: tuple[str, ...], value, add: bool, ok) -> None:
-    """Set (add) or pop (remove) data[path]; ok(existing) says whether an existing entry is keel's."""
+    """Set (add) or pop (remove) data[path]; ok(existing) says whether an existing entry is greenlatch's."""
     chain = [data]
     for k in path[:-1]:
         nxt = chain[-1].get(k)
@@ -248,7 +248,7 @@ def _nest(data: dict, path: tuple[str, ...], value, add: bool, ok) -> None:
 
 
 def _hooks(data: dict, host: str, entries: dict, add: bool) -> None:
-    """Touch only hook items that run `keel hook <host>`; foreign items and groups stay as they are."""
+    """Touch only hook items that run `greenlatch hook <host>`; foreign items and groups stay as they are."""
     hooks = data.get("hooks")
     touched = False
     if hooks is None:
@@ -293,7 +293,7 @@ def _hooks(data: dict, host: str, entries: dict, add: bool) -> None:
 
 
 def _toml_block(argv: list[str]) -> str:
-    return (f"{TOML_START}\n[mcp_servers.keel]\ncommand = {json.dumps(argv[0])}\n"
+    return (f"{TOML_START}\n[mcp_servers.greenlatch]\ncommand = {json.dumps(argv[0])}\n"
             f"args = {json.dumps(argv[1:] + ['mcp'])}\n{TOML_END}\n")  # fmt: skip
 
 
@@ -306,8 +306,8 @@ def _codex_toml_(root: Path, rel: str, argv: list[str], add: bool) -> str:
     p = root / rel
     text = _read(p) if p.exists() else ""
     outside = re.sub(rf"{TOML_START}.*?{TOML_END}\n?", "", text, flags=re.S)
-    if add and re.search(r"^\s*\[mcp_servers\.keel[\].]", outside, re.M):
-        return f"skipped .codex/config.toml: [mcp_servers.keel] already exists; add by hand:\n{_toml_block(argv)}"
+    if add and re.search(r"^\s*\[mcp_servers\.greenlatch[\].]", outside, re.M):
+        return f"skipped .codex/config.toml: [mcp_servers.greenlatch] already exists; add by hand:\n{_toml_block(argv)}"
     return _text_edit(root, ".codex/config.toml", _toml_block(argv), add, TOML_START, TOML_END)
 
 
@@ -332,7 +332,7 @@ def _per_host(root: Path, host: str, argv: list[str], add: bool) -> list[str]:
         out.append(_json_edit(root, rel, lambda d, a: _hooks(d, host, entries, a), add))
     server = {"command": mcp[0], "args": mcp[1:]}
     if host == "claude":
-        out.append(_mcp(root, ".mcp.json", ("mcpServers", "keel"), server, add))
+        out.append(_mcp(root, ".mcp.json", ("mcpServers", "greenlatch"), server, add))
     if host == "codex":
         out.append(_codex_toml(root, argv, add))
     if host == "agy":
@@ -341,22 +341,22 @@ def _per_host(root: Path, host: str, argv: list[str], add: bool) -> list[str]:
         entry = {"PreToolUse": pre, "Stop": [{"type": "command", "command": line, "timeout": 900}]}
 
         def ours(v):
-            return "keel" in json.dumps(v) and f"hook {host}" in json.dumps(v)
+            return "greenlatch" in json.dumps(v) and f"hook {host}" in json.dumps(v)
 
         out.append(
             _json_edit(
-                root, ".agents/hooks.json", lambda d, a: _nest(d, ("keel",), entry, a, ours), add
+                root, ".agents/hooks.json", lambda d, a: _nest(d, ("greenlatch",), entry, a, ours), add
             )
         )
-        out.append(_mcp(root, ".agents/mcp_config.json", ("mcpServers", "keel"), server, add))
+        out.append(_mcp(root, ".agents/mcp_config.json", ("mcpServers", "greenlatch"), server, add))
     if host == "opencode":
         js = _stamp(
-            _asset("opencode-plugin.js").replace("__KEEL_COMMAND__", json.dumps(argv)), "// {}"
+            _asset("opencode-plugin.js").replace("__GREENLATCH_COMMAND__", json.dumps(argv)), "// {}"
         )
-        out.append(_file(root, ".opencode/plugins/keel.js", js, add))
-        path, server = ("mcp", "servers", "keel"), {"type": "local", "command": mcp}
+        out.append(_file(root, ".opencode/plugins/greenlatch.js", js, add))
+        path, server = ("mcp", "servers", "greenlatch"), {"type": "local", "command": mcp}
         if (root / "opencode.jsonc").exists():
-            snippet = json.dumps({"mcp": {"servers": {"keel": server}}}, indent=2)
+            snippet = json.dumps({"mcp": {"servers": {"greenlatch": server}}}, indent=2)
             if add:
                 out.append(f"skipped opencode.jsonc: it may hold comments; add by hand:\n{snippet}")
         else:
@@ -366,14 +366,14 @@ def _per_host(root: Path, host: str, argv: list[str], add: bool) -> list[str]:
 
 def opencode_plugin_dir(target: Path) -> Path:
     """A plugin package directory using the absolute interpreter, for OPENCODE_CONFIG_CONTENT."""
-    from .hosts import keel_command
+    from .hosts import greenlatch_command
 
     target = Path(target)
-    code = _asset("opencode-plugin.js").replace("__KEEL_COMMAND__", json.dumps(keel_command()))
+    code = _asset("opencode-plugin.js").replace("__GREENLATCH_COMMAND__", json.dumps(greenlatch_command()))
     _write(target / "index.js", code)
     _write(
         target / "package.json",
-        json.dumps({"name": "keel-opencode", "type": "module", "main": "index.js"}),
+        json.dumps({"name": "greenlatch-opencode", "type": "module", "main": "index.js"}),
     )
     return target
 
@@ -400,8 +400,8 @@ def _guess_check(root: Path) -> str | None:
 
 
 def _starter(root: Path) -> str:
-    if (root / "keel.toml").exists():
-        return "unchanged keel.toml"
+    if (root / "greenlatch.toml").exists():
+        return "unchanged greenlatch.toml"
     guess = _guess_check(root)
     check = (
         f'test = "{guess}"'
@@ -409,8 +409,8 @@ def _starter(root: Path) -> str:
         else '# test = "your test command"  # no test command found; fill this in'
     )
     _write(
-        root / "keel.toml",
-        f"""# keel.toml: what "done" means here. keel runs these itself; the agent's word is never evidence.
+        root / "greenlatch.toml",
+        f"""# greenlatch.toml: what "done" means here. greenlatch runs these itself; the agent's word is never evidence.
 [checks]
 {check}
 
@@ -423,7 +423,7 @@ def _starter(root: Path) -> str:
 # frozen = ["docs/spec.md"]   # extra paths the agent may not change
 """,
     )
-    return "created keel.toml" + ("" if guess else " (no test command found, [checks] is empty)")
+    return "created greenlatch.toml" + ("" if guess else " (no test command found, [checks] is empty)")
 
 
 def _skill() -> str:
@@ -457,11 +457,11 @@ def remove(root: Path, hosts: list[str]) -> list[str]:
     argv, _ = _argv()
     out = []
     for host in hosts:
-        # keel may have been installed under either command form; clean by marker, not by value
+        # greenlatch may have been installed under either command form; clean by marker, not by value
         out += _per_host(root, host, argv, False)
         skill = SKILL_DIR[host] + "/SKILL.md"
         shared = skill.startswith(".agents") and any(
-            h not in hosts and (root / ".agents/skills/keel").exists() and _present(root, h) for h in HOSTS)  # fmt: skip
+            h not in hosts and (root / ".agents/skills/greenlatch").exists() and _present(root, h) for h in HOSTS)  # fmt: skip
         out.append(
             f"kept {skill}: another host still uses it" if shared else _file(root, skill, "", False)
         )
@@ -473,9 +473,9 @@ def remove(root: Path, hosts: list[str]) -> list[str]:
 
 def _present(root: Path, host: str) -> bool:
     files = {"claude": ".claude/settings.json", "codex": ".codex/hooks.json",
-             "agy": ".agents/hooks.json", "opencode": ".opencode/plugins/keel.js"}  # fmt: skip
+             "agy": ".agents/hooks.json", "opencode": ".opencode/plugins/greenlatch.js"}  # fmt: skip
     p = root / files[host]
     try:
-        return p.exists() and "keel" in _read(p)
+        return p.exists() and "greenlatch" in _read(p)
     except ValueError:
         return False

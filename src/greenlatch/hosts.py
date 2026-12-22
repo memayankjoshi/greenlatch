@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import quota
 from .gate import CANCEL, Config, ConfigError, kill_tree
 
 # edit: change files and run commands. read: look only. web: read plus web search and fetch.
@@ -48,6 +49,7 @@ class Result:
     usd: float | None = None  # None means the host did not say
     error: str | None = None
     seconds: float = 0.0
+    quota: dict | None = None  # see quota.py; None means the host did not say
 
 
 def record(ledger, host: Host, mode: str, prompt: str, result: Result, **where) -> None:
@@ -67,8 +69,8 @@ def record(ledger, host: Host, mode: str, prompt: str, result: Result, **where) 
     )
 
 
-def keel_command(*args: str) -> list[str]:
-    return [sys.executable, "-m", "keel", *args]
+def greenlatch_command(*args: str) -> list[str]:
+    return [sys.executable, "-m", "greenlatch", *args]
 
 
 def _json_lines(text: str) -> Iterable[dict]:
@@ -103,6 +105,10 @@ class Host:
     def parse(self, stdout: str) -> Result:
         raise NotImplementedError
 
+    def used_up_until(self) -> float | None:
+        """When the host can work again, or None when it can now or nothing is known."""
+        return None
+
     def available(self) -> bool:
         return shutil.which(self.program) is not None
 
@@ -117,25 +123,29 @@ class Host:
         usd: float | None = None,
     ) -> Result:
         assert mode in MODES
-        depth = int(os.environ.get("KEEL_DEPTH", "0"))
+        depth = int(os.environ.get("GREENLATCH_DEPTH", "0"))
         if depth >= MAX_DEPTH:
             return Result(error=f"refused: agents are already nested {depth} deep")
         program = shutil.which(self.program)
         if program is None:
             return Result(error=f"{self.program} is not installed or not on PATH")
+        if until := self.used_up_until():
+            return Result(error=f"quota used up until {quota.when(until)}", usd=0.0)
         argv = [program, *self.command(mode, session, usd, cwd)]
         env = {
             **os.environ,
             "PWD": str(Path(cwd).resolve()),  # OpenCode trusts PWD over its real working folder
             **self.env(mode),
-            "KEEL_DEPTH": str(depth + 1),
-            "KEEL_MODE": mode,
+            "GREENLATCH_DEPTH": str(depth + 1),
+            "GREENLATCH_MODE": mode,
         }
         started = time.monotonic()
         code, stdout, stderr, stopped = _execute(
             argv, self.stdin(prompt), cwd, env, seconds, silence
         )
         result = self.parse(stdout)
+        if result.quota:
+            quota.save(self.name, result.quota)
         result.seconds = round(time.monotonic() - started, 1)
         if stopped:
             result.error = stopped
@@ -238,23 +248,28 @@ class Claude(Host):
     @staticmethod
     def _settings() -> Path:
         hook = {"type": "command", "command": sys.executable}
-        hook["args"] = keel_command("hook", "claude")[1:]
+        hook["args"] = greenlatch_command("hook", "claude")[1:]
         text = json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}})
         # In the home folder, so a run never writes into the project. Named by content.
         name = hashlib.sha256(text.encode()).hexdigest()[:12]
-        path = Path.home() / ".keel" / f"claude-{name}.json"
+        path = Path.home() / ".greenlatch" / f"claude-{name}.json"
         if not path.exists() or path.read_text(encoding="utf-8") != text:
             path.parent.mkdir(exist_ok=True)
             path.write_text(text, encoding="utf-8")
         return path
 
+    def used_up_until(self):
+        return quota.used_up_until(self.name)
+
     def parse(self, stdout):
-        final = {}
+        final, limits = {}, None
         for event in _json_lines(stdout):
             if event.get("type") == "result":
                 final = event
+            elif event.get("type") == "rate_limit_event":
+                limits = quota.from_claude(event.get("rate_limit_info")) or limits
         if not final:
-            return Result(error="claude ended without a result")
+            return Result(error="claude ended without a result", quota=limits)
         raw = final.get("usage") or {}
         cached = raw.get("cache_read_input_tokens", 0)
         written = raw.get("cache_creation_input_tokens", 0)
@@ -274,6 +289,7 @@ class Claude(Host):
             ),
             usd=usd,
             error=(text or final.get("subtype") or "failed") if failed else None,
+            quota=limits,
         )
 
 
@@ -317,7 +333,7 @@ class Antigravity(Host):
 
     def command(self, mode, session, usd, cwd):
         argv = ["--input-format", "stream-json", "--output-format", "stream-json"]
-        # Shell approval in edit mode comes from keel's PreToolUse hook (see hook.py).
+        # Shell approval in edit mode comes from greenlatch's PreToolUse hook (see hook.py).
         argv += ["--mode", "accept-edits" if mode == "edit" else "plan"]
         if self.model:
             argv += ["--model", self.model]
@@ -362,7 +378,7 @@ class OpenCode(Host):
     def command(self, mode, session, usd, cwd):
         # --standalone: the shared background server would not see our environment.
         argv = ["run", "--standalone", "--format", "json"]
-        argv += ["--auto"] if mode == "edit" else ["--agent", f"keel-{mode}"]
+        argv += ["--auto"] if mode == "edit" else ["--agent", f"greenlatch-{mode}"]
         if self.model:
             argv += ["--model", self.model + (f"#{self.effort}" if self.effort else "")]
         if session:
@@ -373,7 +389,7 @@ class OpenCode(Host):
         from .install import opencode_plugin_dir
 
         # Outside the project, like Claude's settings. The folder must be a native path.
-        plugin = opencode_plugin_dir(Path.home() / ".keel" / "opencode-plugin")
+        plugin = opencode_plugin_dir(Path.home() / ".greenlatch" / "opencode-plugin")
         config = {"plugins": [str(plugin)]}
         if mode == "edit":
             return {"OPENCODE_CONFIG_CONTENT": json.dumps(config)}
@@ -382,7 +398,7 @@ class OpenCode(Host):
         rules = [{"action": "*", "resource": "*", "effect": "deny"}]
         rules += [{"action": name, "resource": "*", "effect": "allow"} for name in allowed]
         agent = {"description": "Read-only", "mode": "primary", "permissions": rules}
-        config["agents"] = {f"keel-{mode}": agent}
+        config["agents"] = {f"greenlatch-{mode}": agent}
         return {"OPENCODE_CONFIG_CONTENT": json.dumps(config)}
 
     def parse(self, stdout):

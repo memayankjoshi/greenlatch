@@ -1,4 +1,4 @@
-"""MCP stdio server: keel's tools (read, edit, run, blob, check, consult) for any MCP-capable host.
+"""MCP stdio server: greenlatch's tools (read, edit, run, blob, check, consult).
 
 Newline-delimited JSON-RPC 2.0. Nothing but protocol messages may reach stdout. The
 2025-11 revisions open with `initialize`; revision 2026-07-28 is stateless and opens with
@@ -55,7 +55,9 @@ TOOLS = {
         "Page through or grep a full output that was cut (cut notes name the blob id).",
         ["id"], id=_p("string"), start=_p("integer"), limit=_p("integer"),
         grep=_p("string", "regex; keep matching lines")),
-    "check": _tool("Run the project's checks from keel.toml. Returns pass/fail and output.", []),
+    "check": _tool(
+        "Run the project's checks from greenlatch.toml. Returns pass/fail and output.", []
+    ),
     "consult": _tool(
         "Ask another agent CLI a question; it can only read.", ["question"],
         question=_p("string"), host=_p("string", "default: [hosts].review")),
@@ -130,7 +132,7 @@ class Server:
 
     @staticmethod
     def identity() -> dict:
-        info = {"name": "keel", "version": "0.1"}
+        info = {"name": "greenlatch", "version": "0.1"}
         return {"capabilities": {"tools": {}}, "serverInfo": info,
                 "_meta": {"io.modelcontextprotocol/serverInfo": info}}  # fmt: skip
 
@@ -147,7 +149,7 @@ class Server:
         started = time.monotonic()
         try:
             _validate(name, args)
-            if name in GUARDED and os.environ.get("KEEL_MODE") in MODES_READONLY:
+            if name in GUARDED and os.environ.get("GREENLATCH_MODE") in MODES_READONLY:
                 raise Denied(f"{name} is off: this session is read-only. Report what you found.")
             text, ok = getattr(self, f"tool_{name}")(**args), True
         except Denied as error:
@@ -181,7 +183,7 @@ class Server:
         if not 0 < minutes <= 30:
             raise ToolError("minutes must be between 0 and 30")
         reason = policy.decide("shell", command, self.root, gate.load(self.root).rules)
-        if not reason and os.environ.get("KEEL_MODE") == "edit":
+        if not reason and os.environ.get("GREENLATCH_MODE") == "edit":
             reason = policy.loop_owned(command)
         if reason:
             raise Denied(reason)
@@ -221,7 +223,8 @@ class Server:
         config = gate.load(self.root)
         spec = host or config.review
         if not spec:
-            raise ToolError("no host to ask: pass host, or set review under [hosts] in keel.toml")
+            raise ToolError("no host to ask: pass host, or set review under [hosts] "
+                            "in greenlatch.toml")  # fmt: skip
         result = hosts.get(spec, config).run(question, self.root, mode="read")
         if result.error:
             raise ToolError(result.error)

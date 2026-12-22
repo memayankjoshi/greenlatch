@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from keel.cli import main
+from greenlatch.cli import main
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def project(tmp_path, monkeypatch):
     checker = "import pathlib,sys; sys.exit(not pathlib.Path('done.txt').exists())"
     (tmp_path / "verify.py").write_text(checker)
     exe = sys.executable.replace("\\", "/")
-    (tmp_path / "keel.toml").write_text(
+    (tmp_path / "greenlatch.toml").write_text(
         f'[checks]\nunit = \'"{exe}" verify.py\'\n[hosts]\nbuild = ["fake"]\n'
         f'[host.fake]\ncmd = ["{exe}", "agent.py"]\n'
     )
@@ -69,7 +69,7 @@ def test_doctor(project, capsys):
 
 def test_hook_reads_utf8_whatever_the_console_code_page(tmp_path):
     toml = '[policy]\nfrozen = ["d\u00e9j\u00e0.md"]\n'
-    (tmp_path / "keel.toml").write_text(toml, encoding="utf-8")
+    (tmp_path / "greenlatch.toml").write_text(toml, encoding="utf-8")
     spec = tmp_path / "d\u00e9j\u00e0.md"
     spec.write_text("x")
     payload = {"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(tmp_path),
@@ -77,6 +77,6 @@ def test_hook_reads_utf8_whatever_the_console_code_page(tmp_path):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
     env["PYTHONPATH"] = str(Path(__file__).parents[1] / "src")
     data = json.dumps(payload, ensure_ascii=False).encode()
-    r = subprocess.run([sys.executable, "-m", "keel", "hook", "claude"], env=env, check=False,
+    r = subprocess.run([sys.executable, "-m", "greenlatch", "hook", "claude"], env=env, check=False,
                        input=data, capture_output=True)  # fmt: skip
     assert b'"deny"' in r.stdout

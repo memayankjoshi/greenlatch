@@ -1,7 +1,7 @@
 """Cited research in which code, not a model, checks the quotes.
 
 Phases: a lead scopes the question; workers with web access gather claims with verbatim quotes;
-keel downloads every cited page itself and keeps only claims whose quote is really in it; one
+greenlatch downloads every cited page itself and keeps only claims whose quote is really in it; one
 writer sees only that evidence; a fresh verifier judges each cited sentence.
 """
 
@@ -29,7 +29,7 @@ from . import hosts
 TIERS = {1: (1, 1), 2: (4, 2), 3: (8, 3)}  # tier: (workers, rounds)
 MAX_PROCS, MAX_BYTES, FETCH_SECONDS, MIN_QUOTE, MIN_PART, MIN_TEXT = 5, 5_000_000, 20, 20, 12, 200
 URL_SAFE = "/%:@!$&'()*+,;=~-._"
-AGENT = "keel-research"
+AGENT = "greenlatch-research"
 VERDICT_NOTE = {"unsupported": " (not supported by the cited source)",
                 "partial": " (partly supported)"}
 CITE = re.compile(r"\[(\d+(?:\s*[,;]\s*\d+)*)\]")
@@ -557,13 +557,13 @@ def run(question: str, config, ledger, out: Path, tier: int = 2, say=print) -> R
     if not verified:
         reasons = "".join(f"\n  {line}" for line in trouble[:8])
         raise ResearchError(
-            f"no claim could be verified ({counts}){reasons}\n  see `keel log --last`"
+            f"no claim could be verified ({counts}){reasons}\n  see `greenlatch log --last`"
         )
     say("writing")
     body = _write(session, question, plan["brief"], verified, unchecked, lead)
     say("verifying sentences")
     body, failure, judged, uncited = _judge(session, body, verified, config.review or lead)
-    sources = "Each quote below was found on its page by keel.\n\n" + _source_list(verified)
+    sources = "Each quote below was found on its page by greenlatch.\n\n" + _source_list(verified)
     if unchecked:
         sources += "\n\nNot checked, so not cited:\n\n" + "\n".join(
             "- " + _source_line(e, _md(e["reason"])) for e in unchecked)

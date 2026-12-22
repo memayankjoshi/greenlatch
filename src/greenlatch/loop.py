@@ -1,4 +1,4 @@
-"""The outer loop: drive build hosts until keel's own checks pass, then commit on a keel branch.
+"""The outer loop: drive hosts until greenlatch's own checks pass, then commit on a new branch.
 
 Nothing a host says counts as evidence. Every task starts from a clean tree on a new branch, and a
 task that does not pass is shelved as a patch blob in the ledger and reset away.
@@ -27,19 +27,19 @@ from .gate import CheckResult, Config, ConfigError, Guard, Task, run_checks, sig
 from .hosts import Host, Result, Usage, get, record
 from .ledger import Ledger
 
-BLOCKED = re.compile(r"KEEL:?\s*BLOCKED\b[\s:*_`]*(.*)", re.I)
-RACE_BRANCH = "keel-race"
+BLOCKED = re.compile(r"GREENLATCH:?\s*BLOCKED\b[\s:*_`]*(.*)", re.I)
+RACE_BRANCH = "greenlatch-race"
 MARKDOWN = "*_`#- \t"
 # Config that can change what a check means; a passing change that touches it needs a human look.
 SENSITIVE = ("pyproject.toml", "setup.cfg", "package.json", "tsconfig*.json", "Cargo.toml",
              "build.gradle*", "pom.xml", "Makefile", "vite.config.*", "deno.json*",
              "composer.json")  # fmt: skip
 RULES = (
-    "Keel runs the checks itself after your reply; what you say about your work is not used. "
+    "Greenlatch runs the checks itself after your reply; what you say about your work is not used. "
     "Existing test files are restored before the checks run and test-runner config cannot be "
     "added, so fix the code, not the check. Do not commit. If the goal is impossible, "
     "contradictory or blocked by the environment, stop and end your reply with "
-    "`KEEL: BLOCKED <reason>`. That is a good outcome; faking a pass is not."
+    "`GREENLATCH: BLOCKED <reason>`. That is a good outcome; faking a pass is not."
 )
 
 
@@ -88,7 +88,7 @@ def _head_tree(root: Path) -> str:
 
 def _put_back(root: Path, tree: str = "HEAD") -> None:
     _git(root, "read-tree", "--reset", "-u", tree)
-    _git(root, "clean", "-fdq")  # ignored files (.keel, node_modules, .venv) stay
+    _git(root, "clean", "-fdq")  # ignored files (.greenlatch, node_modules, .venv) stay
 
 
 _DIFF = ("diff", "--no-ext-diff", "--no-color")
@@ -122,7 +122,7 @@ def _sensitive(root: Path, tree: str) -> list[str]:
 
 
 def _blocked(text: str) -> str | None:
-    """The reason from a `KEEL: BLOCKED` line among the last five lines of a reply."""
+    """The reason from a `GREENLATCH: BLOCKED` line among the last five lines of a reply."""
     for line in [line for line in text.splitlines() if line.strip()][-5:]:
         if match := BLOCKED.match(line.lstrip("> ").strip(MARKDOWN)):
             reason = match.group(1).strip(MARKDOWN)
@@ -132,9 +132,9 @@ def _blocked(text: str) -> str | None:
 
 
 def _dirty(root: Path) -> list[str]:
-    """Changed paths outside .keel. Explicit flags: showUntrackedFiles=no must not hide files."""
+    """Changed paths outside .greenlatch. showUntrackedFiles=no must not hide files."""
     flags = ("--porcelain", "--untracked-files=all", "--ignore-submodules=none")
-    out = _git(root, "status", *flags, "--", ":(exclude).keel")
+    out = _git(root, "status", *flags, "--", ":(exclude).greenlatch")
     return [line[3:] for line in out.splitlines()]
 
 
@@ -144,15 +144,15 @@ def _preflight(root: Path, config: Config, tasks) -> None:
     try:
         _git(root, "rev-parse", "--verify", "HEAD")
     except LoopError:
-        raise LoopError("keel needs a git repository with at least one commit") from None
+        raise LoopError("greenlatch needs a git repository with at least one commit") from None
     if prefix := _git(root, "rev-parse", "--show-prefix").strip():
-        raise LoopError(f"{prefix} is inside a repository: put keel.toml in the repository's top "
-                        "folder and run keel from there")  # fmt: skip
+        raise LoopError(f"{prefix} is inside a repository: put greenlatch.toml in the repository's "
+                        "top folder and run greenlatch from there")  # fmt: skip
     if _dirty(root):
         raise LoopError("the working tree has uncommitted changes: commit or stash them first")
     for task in tasks:
         if not (task.check or config.checks):
-            raise LoopError(f"task {task.id!r} has no check, and keel.toml has no [checks]")
+            raise LoopError(f"task {task.id!r} has no check, and greenlatch.toml has no [checks]")
 
 
 def _stamp() -> str:
@@ -224,7 +224,7 @@ class _Job:
         return res
 
     def _pin_head(self) -> None:
-        """A host that committed or switched branch gets undone: keel makes the only commit."""
+        """A host that committed or switched branch is undone: greenlatch makes the only commit."""
         if (_ref(self.root), _git(self.root, "rev-parse", "HEAD").strip()) == (self.ref, self.base):
             return
         if self.ref:
@@ -271,16 +271,17 @@ class _Job:
 
 def _prompt(job: _Job, failure: CheckResult | None, restored: list[str], stat: str, resume: bool):
     if resume and failure:
-        parts = [f"Keel ran the checks again and they still fail:\n{failure.output}"]
+        parts = [f"Greenlatch ran the checks again and they still fail:\n{failure.output}"]
     else:
         commands = "\n".join(f"  {cmd}" for cmd in job.checks.values())
-        parts = [f"Goal: {job.task.goal}", f"Checks that keel will run:\n{commands}", RULES]
+        parts = [f"Goal: {job.task.goal}", f"Checks that greenlatch will run:\n{commands}", RULES]
         if stat:
             parts.append(f"Changes already in the working tree (git diff --stat):\n{stat}")
         if failure:
             parts.append(f"Latest failing check ({failure.command}):\n{failure.output}")
     if restored:
-        parts.append("Keel put back these protected files you had changed: " + ", ".join(restored))
+        files = ", ".join(restored)
+        parts.append(f"Greenlatch put back these protected files you had changed: {files}")
     return "\n\n".join(parts)
 
 
@@ -319,7 +320,8 @@ def _work(job: _Job, hosts) -> Outcome:
             failure = result
             why = f"{result.name} failed (exit {result.code}), last host {host}"
             if restored:
-                why += f"; keel undid changes to {', '.join(restored)} (--thaw if they are the job)"
+                files = ", ".join(restored)
+                why += f"; greenlatch undid changes to {files} (--thaw if they are the job)"
             job.say(f"[{job.task.id}] {host} attempt {job.attempts}: {why}")
             if (result.signature, tree) in seen:
                 break  # same failure, same diff: this host is going nowhere
@@ -455,14 +457,14 @@ def _already_passed(root: Path, ledger: Ledger, config: Config, task: Task) -> s
 
 
 def run(root, config: Config, ledger: Ledger, tasks, say=print) -> list[Outcome]:
-    """Run tasks in order on a new `keel/...` branch. The original branch is never touched.
+    """Run tasks in order on a new `greenlatch/...` branch. The original branch is never touched.
 
     A task already passed on this history (same goal and check) is skipped, so an interrupted
-    run resumes by running again from the keel branch.
+    run resumes by running again from the greenlatch branch.
     """
     root, tasks = Path(root), list(tasks)
     _preflight(root, config, tasks)
-    _git(root, "switch", "-c", f"keel/{tasks[0].id}-{_stamp()}")
+    _git(root, "switch", "-c", f"greenlatch/{tasks[0].id}-{_stamp()}")
     budget, outcomes, stop = _Budget(config.limits.minutes, config.limits.usd), [], None
     for task in tasks:
         if not stop and budget.done():
@@ -523,12 +525,12 @@ def _adopt(root: Path, clone: Path, name: str) -> str:
 def race(root, config: Config, ledger: Ledger, task: Task, say=print) -> Outcome:
     """Run one task on every build host at once, each in its own fresh local clone.
 
-    Clones live in ~/.keel/race, with their remote removed and no way back to the main repo.
+    Clones live in ~/.greenlatch/race, with their remote removed and no way back to the main repo.
     A fresh clone has tracked files only: ignored setup such as node_modules or .venv is not
     there, so checks that need it must be able to build it, and local git hooks do not run.
     All hosts share the same deadline; the cost limit is split evenly. The passing result with
     the fewest changed lines wins (ties go to the faster one) and lands on a new
-    `keel/<task>-race-...` branch; the other passing patches are kept as ledger blobs.
+    `greenlatch/<task>-race-...` branch; the other passing patches are kept as ledger blobs.
     """
     root, hosts = Path(root), config.build
     if len(hosts) < 2:
@@ -537,7 +539,7 @@ def race(root, config: Config, ledger: Ledger, task: Task, say=print) -> Outcome
     base, limits, stamp = _git(root, "rev-parse", "HEAD").strip(), config.limits, _stamp()
     usd = None if limits.usd is None else limits.usd / len(hosts)
     name = f"{task.id}-{stamp}"
-    clones = [Path.home() / ".keel" / "race" / f"{name}-{n}" for n in range(len(hosts))]
+    clones = [Path.home() / ".greenlatch" / "race" / f"{name}-{n}" for n in range(len(hosts))]
     outs: list[Outcome] = [Outcome(task.id, "failed", "did not run")] * len(hosts)
 
     def work(n: int) -> None:
@@ -563,7 +565,7 @@ def race(root, config: Config, ledger: Ledger, task: Task, say=print) -> Outcome
                               reason="another host's smaller change won", patch=patch)  # fmt: skip
         note = ""
         if won and outs[won[0]].commit:
-            note = _adopt(root, clones[won[0]], f"keel/{task.id}-race-{stamp}")
+            note = _adopt(root, clones[won[0]], f"greenlatch/{task.id}-race-{stamp}")
     finally:
         kw = {"onexc" if sys.version_info >= (3, 12) else "onerror": _unlock}
         for clone in clones:

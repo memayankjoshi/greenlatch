@@ -7,10 +7,10 @@ import time
 
 import pytest
 
-from keel import research
-from keel.gate import Config
-from keel.ledger import Ledger
-from keel.research import FetchError, ResearchError
+from greenlatch import research
+from greenlatch.gate import Config
+from greenlatch.ledger import Ledger
+from greenlatch.research import FetchError, ResearchError
 
 FAKE_HOST = r"""
 import json, pathlib, re, sys
@@ -299,7 +299,7 @@ def server(monkeypatch):
 def test_fetch_page_and_redirect(server):
     title, text = research.fetch(server + "/hop")
     assert title == "Caf\u00e9" and "Caf\u00e9 au lait" in text and "skip" not in text
-    assert Handler.agents[-1] == "keel-research"
+    assert Handler.agents[-1] == "greenlatch-research"
 
 
 def test_fetch_refusals(server):

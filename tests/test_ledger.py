@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-import keel
-from keel.ledger import Ledger
+import greenlatch
+from greenlatch.ledger import Ledger
 
-ENV = {**os.environ, "PYTHONPATH": str(Path(keel.__file__).parent.parent)}
+ENV = {**os.environ, "PYTHONPATH": str(Path(greenlatch.__file__).parent.parent)}
 
 
 def lines(ledger):
@@ -48,7 +48,7 @@ def test_tamper_detected_at_line(tmp_path, how):
 
 def _worker(root, tag):
     code = (
-        "import sys;from keel.ledger import Ledger;l=Ledger(sys.argv[1])\n"
+        "import sys;from greenlatch.ledger import Ledger;l=Ledger(sys.argv[1])\n"
         "for i in range(25): l.append('t', w=sys.argv[2], i=i)"
     )
     return subprocess.Popen([sys.executable, "-c", code, str(root), tag], env=ENV)
@@ -119,4 +119,4 @@ def test_threads_can_store_the_same_text_at_once(tmp_path):
         for n in range(40):
             blobs = list(pool.map(put, [f"text {n}" * 500] * 8))
             assert len(set(blobs)) == 1 and ledger.get(blobs[0]) == f"text {n}" * 500
-    assert not list((tmp_path / ".keel" / "blobs").glob("*.*"))  # no temporary files left
+    assert not list((tmp_path / ".greenlatch" / "blobs").glob("*.*"))  # no temporary files left

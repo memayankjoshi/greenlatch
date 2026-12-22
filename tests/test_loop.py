@@ -4,11 +4,11 @@ import sys
 
 import pytest
 
-from keel import hosts as hostmod
-from keel.gate import Config, Guard, Limits, Task
-from keel.ledger import Ledger
-from keel.loop import LoopError, _blocked, race, run
-from keel.policy import decide
+from greenlatch import hosts as hostmod
+from greenlatch.gate import Config, Guard, Limits, Task
+from greenlatch.ledger import Ledger
+from greenlatch.loop import LoopError, _blocked, race, run
+from greenlatch.policy import decide
 
 PRELUDE = """
 import json, pathlib, re, sys, time
@@ -26,7 +26,7 @@ def write(text, file=name):
 CHECK = """
 import pathlib, sys
 file, want = sys.argv[1:3]
-file += ".txt"  # a bare name: keel freezes files that a check names
+file += ".txt"  # a bare name: greenlatch freezes files that a check names
 got = pathlib.Path(file).read_text().split()[0]
 if got != want:
     print(f"FAIL {file}: expected {want} got {got}")
@@ -88,7 +88,7 @@ class Env:
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     hostmod.CANCEL.clear()
-    for name in ("HOME", "USERPROFILE"):  # race clones go to ~/.keel/race
+    for name in ("HOME", "USERPROFILE"):  # race clones go to ~/.greenlatch/race
         monkeypatch.setenv(name, str(tmp_path / "home"))
     return Env(tmp_path)
 
@@ -97,11 +97,11 @@ def test_pass_first_try_commits_cleanly_on_a_new_branch(env):
     task, main = env.task(), git(env.work, "rev-parse", "main")
     (out,) = env.run({"x": env.host("x", GOOD)}, [task])
     assert out.status == "passed" and out.attempts == 1 and out.commit and out.host == "x"
-    assert git(env.work, "branch", "--show-current").startswith("keel/t1-")
+    assert git(env.work, "branch", "--show-current").startswith("greenlatch/t1-")
     assert git(env.work, "log", "-1", "--format=%B") == f"{task.goal}\n\nChecks: {task.check}"
     assert git(env.work, "log", "-1", "--format=%an") == "Test User"
     tracked = git(env.work, "ls-tree", "-r", "--name-only", "HEAD").split()
-    assert not any(p.startswith(".keel") for p in tracked)
+    assert not any(p.startswith(".greenlatch") for p in tracked)
     assert git(env.work, "rev-parse", "main") == main
     assert env.events("task_passed")[0]["commit"] == out.commit
     assert env.events("host_run")[0]["prompt"]
@@ -131,7 +131,7 @@ def test_edited_test_is_restored(env):
 
 
 def test_blocked_is_reported_and_tree_cleaned(env):
-    host = env.host("x", "write('junk', 'junk.txt'); print('KEEL: BLOCKED needs a database')")
+    host = env.host("x", "write('junk', 'junk.txt'); print('GREENLATCH: BLOCKED needs a database')")
     (out,) = env.run({"x": host})
     assert out.status == "blocked" and "needs a database" in out.reason
     assert not (env.work / "junk.txt").exists() and not git(env.work, "status", "--porcelain")
@@ -239,11 +239,11 @@ def test_race_picks_smaller_diff_and_cleans_up(env):
     main = git(env.work, "rev-parse", "main")
     out = race(env.work, env.config(hosts), env.ledger, env.task(), env.said.append)
     assert (out.status, out.host) == ("passed", "small"), out.reason
-    assert git(env.work, "branch", "--show-current").startswith("keel/t1-race-")
+    assert git(env.work, "branch", "--show-current").startswith("greenlatch/t1-race-")
     assert not (env.work / "extra.txt").exists() and (env.work / "a.txt").read_text() == "42"
     assert git(env.work, "rev-parse", "main") == main
     assert len(git(env.work, "worktree", "list").splitlines()) == 1  # no worktrees at all
-    assert not any((env.tmp / "home" / ".keel" / "race").glob("*"))  # clones removed
+    assert not any((env.tmp / "home" / ".greenlatch" / "race").glob("*"))  # clones removed
     assert git(env.work, "log", "-1", "--format=%an") == "Test User"  # identity carried over
     assert any(e["status"] == "lost-race" for e in env.events("task_end"))
 
@@ -252,7 +252,7 @@ COMMIT = "import subprocess\nwrite(want)\nsubprocess.run(['git', 'add', '-A'])\n
          "subprocess.run(['git', 'commit', '-qm', 'agent commit'])"  # fmt: skip
 
 
-def test_agent_commit_is_undone_and_keel_makes_the_only_commit(env):
+def test_agent_commit_is_undone_and_greenlatch_makes_the_only_commit(env):
     (out,) = env.run({"x": env.host("x", COMMIT)})
     assert out.status == "passed"
     assert git(env.work, "log", "--format=%s", "main..HEAD").splitlines() == ["make a.txt say 42"]
@@ -261,7 +261,8 @@ def test_agent_commit_is_undone_and_keel_makes_the_only_commit(env):
 def test_agent_branch_switch_is_undone(env):
     code = "import subprocess\nsubprocess.run(['git', 'switch', '-qc', 'other'])\nwrite(want)"
     (out,) = env.run({"x": env.host("x", code)})
-    assert out.status == "passed" and git(env.work, "branch", "--show-current").startswith("keel/")
+    assert out.status == "passed"
+    assert git(env.work, "branch", "--show-current").startswith("greenlatch/")
     assert git(env.work, "log", "--format=%s", "main..HEAD").splitlines() == ["make a.txt say 42"]
     assert "branches changed during the run: refs/heads/other" in out.reason
 
@@ -294,10 +295,10 @@ def test_config_check_cannot_replace_the_task_check(env):
 
 
 def test_blocked_line_forms():
-    assert _blocked("did stuff\n**KEEL: BLOCKED** needs a key") == "needs a key"
-    assert _blocked("`KEEL: BLOCKED no network`") == "no network"
-    assert _blocked("KEEL: BLOCKED <reason>") is None
-    assert _blocked("rule: KEEL: BLOCKED x\n" + "\n".join("line" for _ in range(6))) is None
+    assert _blocked("did stuff\n**GREENLATCH: BLOCKED** needs a key") == "needs a key"
+    assert _blocked("`GREENLATCH: BLOCKED no network`") == "no network"
+    assert _blocked("GREENLATCH: BLOCKED <reason>") is None
+    assert _blocked("rule: GREENLATCH: BLOCKED x\n" + "\n".join("line" for _ in range(6))) is None
 
 
 def test_cancel_stops_before_any_host_runs(env):
@@ -310,7 +311,7 @@ def test_cancel_stops_before_any_host_runs(env):
 
 
 def test_race_worktree_root_is_writable_under_policy(env):
-    root = env.work / ".keel" / "race" / "x-0"
+    root = env.work / ".greenlatch" / "race" / "x-0"
     root.mkdir(parents=True)
     assert decide("write", str(root / "src" / "a.py"), root) is None
 
@@ -437,7 +438,7 @@ def test_racer_cannot_reach_the_main_repo(env):
     out = race(env.work, env.config(hosts), env.ledger, env.task(), env.said.append)
     assert out.status == "passed" and "not checked out" not in out.reason
     assert (env.work / "a.txt").read_text() == "42"
-    assert git(env.work, "branch", "--show-current").startswith("keel/t1-race-")
+    assert git(env.work, "branch", "--show-current").startswith("greenlatch/t1-race-")
     assert git(env.work, "remote") == ""
 
 
@@ -449,11 +450,11 @@ def test_race_leaves_branch_unchecked_when_main_folder_changed(env):
     assert out.status == "passed" and "not checked out" in out.reason
     assert "intruder.txt" in out.reason
     assert git(env.work, "branch", "--show-current") == "main"
-    assert git(env.work, "branch", "--list", "keel/t1-race-*")
+    assert git(env.work, "branch", "--list", "greenlatch/t1-race-*")
 
 
 def test_race_cleanup_never_hides_the_real_outcome(env, monkeypatch):
-    from keel import loop
+    from greenlatch import loop
 
     hosts = {"a": env.host("a", GOOD), "b": env.host("b", GOOD)}
 

@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from keel import hosts
-from keel.gate import Config, ConfigError
-from keel.hosts import Usage
+from greenlatch import hosts
+from greenlatch.gate import Config, ConfigError
+from greenlatch.hosts import Usage
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -120,7 +120,7 @@ def test_a_background_child_does_not_block_the_result(tmp_path):
 
 
 def test_nesting_is_capped(tmp_path, monkeypatch):
-    monkeypatch.setenv("KEEL_DEPTH", str(hosts.MAX_DEPTH))
+    monkeypatch.setenv("GREENLATCH_DEPTH", str(hosts.MAX_DEPTH))
     assert "nested" in custom(tmp_path, "print(1)").run("x", tmp_path).error
 
 

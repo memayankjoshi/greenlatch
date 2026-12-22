@@ -1,6 +1,6 @@
-"""The verification gate: config loading, check commands run by keel itself, frozen-file guard.
+"""The verification gate: config, checks run by greenlatch itself, frozen files.
 
-A task is failed until its checks exit 0 in keel's own process; nothing a host says counts.
+A task is failed until its checks exit 0 in greenlatch's own process; nothing a host says counts.
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ from .policy import Rules, matches
 
 TASK_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 SKIP_DIRS = {
-    ".git", ".keel", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target",
-    ".tox", ".nox", "site-packages",
+    ".git", ".greenlatch", "node_modules", ".venv", "venv", "__pycache__", "dist", "build",
+    "target", ".tox", ".nox", "site-packages",
 }  # fmt: skip
 RUNNER_CONFIG = (
     "conftest.py", "pytest.ini", "tox.ini", "jest.config.*", "vitest.config.*",
@@ -38,7 +38,7 @@ DEFAULT_FROZEN = (
     "tests/**", "test/**", "spec/**", "**/__tests__/**", "**/__snapshots__/**", "**/*.snap",
     "**/test_*.py", "**/*_test.py", "**/*_test.go", f"**/*.test.{_EXT}", f"**/*.spec.{_EXT}",
     "**/*Test.java", "**/*Tests.java", "**/*_spec.rb", "**/*Test.php", "**/*_test.rs",
-    *(f"**/{name}" for name in RUNNER_CONFIG), "keel.toml",
+    *(f"**/{name}" for name in RUNNER_CONFIG), "greenlatch.toml",
 )  # fmt: skip
 
 
@@ -106,13 +106,13 @@ def _command(value, where: str) -> str:
 
 
 def load(root: Path) -> Config:
-    path = Path(root) / "keel.toml"
+    path = Path(root) / "greenlatch.toml"
     if not path.exists():
         return Config()
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
-        raise ConfigError(f"keel.toml: {error}") from None
+        raise ConfigError(f"greenlatch.toml: {error}") from None
     for name in data:
         if name not in {"checks", "limits", "hosts", "policy", "host", "task"}:
             raise ConfigError(f"unknown section [{name}]")
@@ -261,13 +261,13 @@ def _run_one(root: Path, command: str, timeout: float) -> tuple[int | None, str,
 def run_checks(root: Path, checks: dict[str, str], ledger, minutes: float) -> CheckResult:
     """Run checks in order, stopping at the first failure. No checks is an error, never a pass."""
     if not checks:
-        raise ConfigError("no checks configured: add a [checks] entry to keel.toml")
+        raise ConfigError("no checks configured: add a [checks] entry to greenlatch.toml")
     root = Path(root)
     for name, command in checks.items():
         code, full, seconds = _run_one(root, command, minutes * 60)
         if code is None:
-            full += "\n[keel: interrupted]" if CANCEL.is_set() else (
-                f"\n[keel: killed after {minutes:g} minutes]"
+            full += "\n[greenlatch: interrupted]" if CANCEL.is_set() else (
+                f"\n[greenlatch: killed after {minutes:g} minutes]"
             )
         ok = code == 0
         sig = "" if ok else signature(full, root)

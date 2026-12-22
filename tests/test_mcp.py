@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
-BOOT = "from keel.mcp import serve; from pathlib import Path; serve(Path('.'))"
+BOOT = "from greenlatch.mcp import serve; from pathlib import Path; serve(Path('.'))"
 
 
 def q(command: str) -> str:
@@ -21,7 +21,7 @@ def q(command: str) -> str:
 class Client:
     def __init__(self, root: Path, **env):
         full = {**os.environ, "PYTHONPATH": SRC, **env}
-        full.pop("KEEL_DEPTH", None)
+        full.pop("GREENLATCH_DEPTH", None)
         self.proc = subprocess.Popen(
             [sys.executable, "-c", BOOT], cwd=root, env=full,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # fmt: skip
@@ -158,26 +158,26 @@ def test_run_blob_and_denial(project):
     (root / ".env").write_text("KEY=1", encoding="utf-8")
     text, bad = client.call("read", path=".env")
     assert bad and text.startswith("denied")
-    log = (root / ".keel" / "events.jsonl").read_text().splitlines()
+    log = (root / ".greenlatch" / "events.jsonl").read_text().splitlines()
     events = [json.loads(line) for line in log]
     assert {"tool", "denied"} <= {e["type"] for e in events}
     assert all("KEY=1" not in json.dumps(e) for e in events)
 
 
 def test_run_leaves_git_state_to_the_loop(tmp_path, monkeypatch):
-    from keel.mcp import Denied, Server
+    from greenlatch.mcp import Denied, Server
 
     server = Server(tmp_path, None)
-    monkeypatch.setenv("KEEL_MODE", "edit")
-    with pytest.raises(Denied, match="keel manages"):
+    monkeypatch.setenv("GREENLATCH_MODE", "edit")
+    with pytest.raises(Denied, match="greenlatch manages"):
         server.tool_run("git stash pop")
-    monkeypatch.delenv("KEEL_MODE")
-    assert "keel manages" not in server.tool_run("git stash list")
+    monkeypatch.delenv("GREENLATCH_MODE")
+    assert "greenlatch manages" not in server.tool_run("git stash list")
 
 
 def test_read_mode_refuses_writes(tmp_path):
     (tmp_path / "a.txt").write_text("x\n", encoding="utf-8")
-    client = Client(tmp_path, KEEL_MODE="read")
+    client = Client(tmp_path, GREENLATCH_MODE="read")
     for name, args in (("run", {"command": "echo hi"}), ("check", {}),
                        ("edit", {"path": "a.txt", "edits": []})):  # fmt: skip
         text, bad = client.call(name, **args)
@@ -195,10 +195,10 @@ def test_check_and_consult(project):
     ok = f'"{sys.executable}" -c "pass"'
     fail = f'"{sys.executable}" -c "print(7); raise SystemExit(1)"'
     toml = f"[hosts]\nreview = 'fake'\n[host.fake]\ncmd = [{q(sys.executable)}, {q(str(fake))}]\n"
-    (root / "keel.toml").write_text(toml + f"[checks]\na = {q(ok)}\n", encoding="utf-8")
+    (root / "greenlatch.toml").write_text(toml + f"[checks]\na = {q(ok)}\n", encoding="utf-8")
     text, bad = client.call("check")
     assert not bad and text.startswith("pass")
-    (root / "keel.toml").write_text(toml + f"[checks]\na = {q(fail)}\n", encoding="utf-8")
+    (root / "greenlatch.toml").write_text(toml + f"[checks]\na = {q(fail)}\n", encoding="utf-8")
     text, _ = client.call("check")
     assert text.startswith("fail") and "7" in text
     text, bad = client.call("consult", question="why?")

@@ -1,3 +1,4 @@
 {"type": "system", "subtype": "init", "session_id": "session-1"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797966000,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.65,"resetsAt":1797966000,"status":"allowed"},"seven_day":{"utilization":0.21,"resetsAt":1798480800,"status":"allowed"}},"usageScopes":{"others":{}}}}
 {"type": "result", "subtype": "success", "is_error": false, "num_turns": 1, "result": "ready", "total_cost_usd": 0.0029714, "usage": {"input_tokens": 2, "cache_creation_input_tokens": 14846, "cache_read_input_tokens": 0, "output_tokens": 4}, "session_id": "session-1"}
 {"type": "system", "subtype": "ui_status", "session_id": "session-1"}
