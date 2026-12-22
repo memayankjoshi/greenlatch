@@ -20,7 +20,7 @@ Python 3.11+, standard library only.
 
 ## Modules
 
-Imports only point down this list.
+Imports point down this list. The one exception: `hosts.py` asks `install.py` for the OpenCode plugin.
 
 | Module | Job |
 |---|---|
@@ -44,13 +44,13 @@ Imports only point down this list.
 decide(kind: str, value: str, root: Path, rules: Rules = Rules()) -> str | None
 ```
 `kind` is `"shell"`, `"read"` or `"write"`; `value` is a command line or a path. Returns the reason
-for a denial, or `None` to allow. `Rules(allow, deny, protect)` holds user regexes for commands and
+for a denial, or `None` to allow. `Rules(allow, deny, frozen)` holds user regexes for commands and
 globs for frozen paths. Every reason says what to do instead.
 
 ### anchors.py
 ```python
 render(text, start=1, limit=None) -> str        # "12:a3f|code"
-apply(text, edits: list[dict]) -> str           # raises StaleAnchor
+apply(text, edits: list[dict]) -> str           # raises StaleAnchor or BadEdit
 ```
 An edit is `{"op": "replace" | "insert_after" | "delete", "at": "12:a3f", "to": "15:0bc", "text": "..."}`.
 All edits in one call apply atomically or not at all.
@@ -58,14 +58,14 @@ All edits in one call apply atomically or not at all.
 ### gate.py
 ```python
 load(root) -> Config                            # keel.toml, validated
-run_checks(root, checks, ledger, timeout) -> CheckResult(ok, name, code, output, signature)
-Guard(root, globs).restore() -> list[str]       # puts frozen files back, returns what was touched
+run_checks(root, checks, ledger, minutes) -> CheckResult(ok, name, command, code, output, signature, seconds)
+Guard(root, globs, thaw, checks).restore() -> list[str]   # puts frozen files back, returns them
 ```
 
 ### hosts.py
 ```python
 get(spec: str, config: Config) -> Host          # "claude", "codex:gpt-6.1-sol", "opencode:x/y"
-host.run(prompt, cwd, mode="edit" | "read", session=None, limits=Limits(...)) -> Result
+host.run(prompt, cwd, mode="edit" | "read" | "web", session, seconds, silence, usd) -> Result
 Result(text, session, usage, usd, error, seconds)
 ```
 `usd` is `None` when the host does not report a cost. It is never guessed.
@@ -81,8 +81,8 @@ Result(text, session, usage, usd, error, seconds)
 4. **Raw feedback.** A retry gets the check output itself, not a model's summary of it.
 5. **No progress, no retry.** The same failure with the same diff twice moves on to the next host.
 6. **Limits live outside the model.** Attempts, wall clock, silence and cost.
-7. **One writer.** Parallel attempts (`keel race`) each get their own git worktree.
-8. **Review is advisory.** A reviewer is a fresh session that sees the goal, diff and check output. It
+7. **One writer.** Parallel attempts (`keel race`) each get their own clone.
+8. **Review is advisory.** A reviewer is a fresh session that sees the goal, the diff and which checks passed. It
    can request one fix round. It cannot turn a failing check into a pass.
 9. **Quotes are checked by code.** In research mode keel downloads each source itself and drops any
    claim whose quote is not in it.
