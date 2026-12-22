@@ -115,7 +115,13 @@ class Ledger:
         if not target.exists():
             temp = target.with_suffix(f".{os.getpid()}.{time.monotonic_ns()}")
             temp.write_text(text, encoding="utf-8", errors="replace", newline="")
-            os.replace(temp, target)
+            try:
+                os.replace(temp, target)
+            except PermissionError:
+                # Windows: another process is storing the same content at this moment.
+                temp.unlink(missing_ok=True)
+                if not target.exists():
+                    raise
         return blob
 
     def get(self, blob: str) -> str:
