@@ -1,0 +1,106 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import keel
+from keel.ledger import Ledger
+
+ENV = {**os.environ, "PYTHONPATH": str(Path(keel.__file__).parent.parent)}
+
+
+def lines(ledger):
+    return ledger.path.read_text(encoding="utf-8").split("\n")[:-1]
+
+
+def test_chain_intact(tmp_path):
+    led = Ledger(tmp_path)
+    assert led.verify() is None
+    for i in range(5):
+        led.append("t", i=i)
+    assert led.verify() is None
+    assert [e["seq"] for e in led.events()] == list(range(5))
+
+
+@pytest.mark.parametrize("how", ["edit", "delete", "swap"])
+def test_tamper_detected_at_line(tmp_path, how):
+    led = Ledger(tmp_path)
+    for i in range(5):
+        led.append("t", i=i)
+    rows = lines(led)
+    if how == "edit":
+        rows[2] = rows[2].replace('"i": 2', '"i": 9')
+        expected = 3
+    elif how == "delete":
+        del rows[2]
+        expected = 3
+    else:
+        rows[2], rows[3] = rows[3], rows[2]
+        expected = 3
+    led.path.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="")
+    assert led.verify() == expected
+
+
+def _worker(root, tag):
+    code = (
+        "import sys;from keel.ledger import Ledger;l=Ledger(sys.argv[1])\n"
+        "for i in range(25): l.append('t', w=sys.argv[2], i=i)"
+    )
+    return subprocess.Popen([sys.executable, "-c", code, str(root), tag], env=ENV)
+
+
+def test_concurrent_appends(tmp_path):
+    Ledger(tmp_path)
+    procs = [_worker(tmp_path, str(n)) for n in range(4)]
+    assert all(p.wait(timeout=60) == 0 for p in procs)
+    led = Ledger(tmp_path)
+    assert [e["seq"] for e in led.events()] == list(range(100))
+    assert led.verify() is None
+
+
+@pytest.mark.parametrize("size", [5000, 70_000])
+def test_big_event_then_append(tmp_path, size):
+    led = Ledger(tmp_path)
+    led.append("big", blob="x" * size)
+    nxt = led.append("t")
+    assert nxt["seq"] == 1 and led.verify() is None
+    assert led.append("t")["seq"] == 2
+
+
+def test_clip_short_unchanged(tmp_path):
+    assert Ledger(tmp_path).clip("hello\nworld") == "hello\nworld"
+
+
+def test_clip_long_roundtrips_crlf(tmp_path):
+    led = Ledger(tmp_path)
+    text = "\r\n".join(f"line {i}" for i in range(500)) + "\r\n"
+    out = led.clip(text)
+    assert len(out) < len(text) and "line 0" in out and "line 499" in out
+    blob = out.split("blob ")[1].split("]")[0]
+    assert led.get(blob) == text
+
+
+def test_clip_single_long_line(tmp_path):
+    led = Ledger(tmp_path)
+    text = "x" * 100_000
+    out = led.clip(text)
+    assert len(out) < 13_000
+    assert led.get(out.split("blob ")[1].split("]")[0]) == text
+
+
+def test_get_rejects_traversal(tmp_path):
+    led = Ledger(tmp_path)
+    for bad in ("../x", "..", "A" * 16, ""):
+        with pytest.raises(KeyError):
+            led.get(bad)
+    with pytest.raises(KeyError):
+        led.get("0" * 16)
+
+
+def test_events_are_json(tmp_path):
+    led = Ledger(tmp_path)
+    led.append("t", text="é\u2028")
+    assert json.loads(lines(led)[0])["data"]["text"] == "é\u2028"
