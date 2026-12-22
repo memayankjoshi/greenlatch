@@ -1,0 +1,95 @@
+# Architecture
+
+keel does not replace your coding agent. The agent CLI ("host") keeps its own model loop, tools and
+sandbox. keel adds the parts a model should not be trusted to do for itself: deciding when work is
+done, enforcing limits, and keeping the record.
+
+```
+                 keel run / race / research            (outer loop, separate process)
+                        |            ^
+         prompt, limits |            | result, usage
+                        v            |
+        claude | codex | agy | opencode | any command  (host: model loop, tools, sandbox)
+                        |            ^
+             hooks, MCP |            | deny / block / clipped output
+                        v            |
+              policy   gate   anchors   ledger         (shared code, one behaviour per host)
+```
+
+Python 3.11+, standard library only.
+
+## Modules
+
+Imports only point down this list.
+
+| Module | Job |
+|---|---|
+| `cli.py` | Argument parsing and printing |
+| `install.py` | Write and remove host configuration |
+| `loop.py`, `research.py` | The two outer loops |
+| `mcp.py`, `hook.py` | Entry points that hosts call |
+| `hosts.py` | One adapter per CLI: build the command, parse the result |
+| `gate.py` | Load `keel.toml`, run checks, guard protected files |
+| `policy.py`, `anchors.py` | Allow/deny decisions; hash-anchored read and edit |
+| `ledger.py` | Event log, blob store, output clipping |
+
+## Contracts
+
+### ledger.py
+`Ledger(workspace)`: `append(type, **data)`, `events(type=None)`, `verify() -> line | None`,
+`put(text) -> blob`, `get(blob)`, `clip(text)`.
+
+### policy.py
+```python
+decide(kind: str, value: str, root: Path, rules: Rules = Rules()) -> str | None
+```
+`kind` is `"shell"`, `"read"` or `"write"`; `value` is a command line or a path. Returns the reason
+for a denial, or `None` to allow. `Rules(allow, deny, protect)` holds user regexes for commands and
+globs for frozen paths. Every reason says what to do instead.
+
+### anchors.py
+```python
+render(text, start=1, limit=None) -> str        # "12:a3f|code"
+apply(text, edits: list[dict]) -> str           # raises StaleAnchor
+```
+An edit is `{"op": "replace" | "insert_after" | "delete", "at": "12:a3f", "to": "15:0bc", "text": "..."}`.
+All edits in one call apply atomically or not at all.
+
+### gate.py
+```python
+load(root) -> Config                            # keel.toml, validated
+run_checks(root, checks, ledger, timeout) -> CheckResult(ok, name, code, output, signature)
+Guard(root, globs).restore() -> list[str]       # puts frozen files back, returns what was touched
+```
+
+### hosts.py
+```python
+get(spec: str, config: Config) -> Host          # "claude", "codex:gpt-6.1-sol", "opencode:x/y"
+host.run(prompt, cwd, mode="edit" | "read", session=None, limits=Limits(...)) -> Result
+Result(text, session, usage, usd, error, seconds)
+```
+`usd` is `None` when the host does not report a cost. It is never guessed.
+
+## Rules the code enforces
+
+1. **Default fail.** A task passes only when its check command exits 0 in keel's own process. What the
+   agent says about its work is never used as evidence.
+2. **Frozen tests.** Existing test files are snapshotted before the agent starts and restored before
+   checks run. New test files are allowed; new test-runner config is not.
+3. **An honest way out.** An agent can end with `KEEL: BLOCKED <reason>`. The task is then reported as
+   blocked, never as passed.
+4. **Raw feedback.** A retry gets the check output itself, not a model's summary of it.
+5. **No progress, no retry.** The same failure with the same diff twice moves on to the next host.
+6. **Limits live outside the model.** Attempts, wall clock, silence and cost.
+7. **One writer.** Parallel attempts (`keel race`) each get their own git worktree.
+8. **Review is advisory.** A reviewer is a fresh session that sees the goal, diff and check output. It
+   can request one fix round. It cannot turn a failing check into a pass.
+9. **Quotes are checked by code.** In research mode keel downloads each source itself and drops any
+   claim whose quote is not in it.
+10. **One policy.** The same `decide()` answers host hooks and keel's own MCP tools.
+
+## What this is not
+
+The policy is a guardrail, not a sandbox: a program the agent writes can still do what the policy
+would refuse as a command. Use the host's own sandbox or a container for untrusted code. The ledger
+chain shows accidental or partial edits; someone who can rewrite the whole file can also rebuild it.
