@@ -238,7 +238,7 @@ def test_race_picks_smaller_diff_and_cleans_up(env):
     hosts = {"big": big, "small": env.host("small", GOOD)}
     main = git(env.work, "rev-parse", "main")
     out = race(env.work, env.config(hosts), env.ledger, env.task(), env.said.append)
-    assert out.status == "passed" and out.host == "small"
+    assert (out.status, out.host) == ("passed", "small"), out.reason
     assert git(env.work, "branch", "--show-current").startswith("keel/t1-race-")
     assert not (env.work / "extra.txt").exists() and (env.work / "a.txt").read_text() == "42"
     assert git(env.work, "rev-parse", "main") == main

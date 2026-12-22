@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -155,7 +156,8 @@ def _preflight(root: Path, config: Config, tasks) -> None:
 
 
 def _stamp() -> str:
-    return datetime.now().strftime("%Y%m%d-%H%M%S")
+    """Unique even when two runs start in the same second."""
+    return f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
 
 
 # ---------------------------------------------------------------- one task
@@ -534,7 +536,7 @@ def race(root, config: Config, ledger: Ledger, task: Task, say=print) -> Outcome
     _preflight(root, config, [task])
     base, limits, stamp = _git(root, "rev-parse", "HEAD").strip(), config.limits, _stamp()
     usd = None if limits.usd is None else limits.usd / len(hosts)
-    name = f"{task.id}-{stamp}-{os.getpid()}"
+    name = f"{task.id}-{stamp}"
     clones = [Path.home() / ".keel" / "race" / f"{name}-{n}" for n in range(len(hosts))]
     outs: list[Outcome] = [Outcome(task.id, "failed", "did not run")] * len(hosts)
 
