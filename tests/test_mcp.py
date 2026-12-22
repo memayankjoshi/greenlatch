@@ -217,3 +217,22 @@ def test_ping_during_long_run_and_clean_exit(project):
     assert time.monotonic() - started < 3
     time.sleep(0.5)
     assert client.close() == 0  # stdin closed: the 60 s child must be killed, not awaited
+
+
+def test_a_reply_during_shutdown_does_not_crash_the_server(tmp_path):
+    code = """
+import threading
+from pathlib import Path
+from greenlatch import mcp
+def close(self):
+    def write():
+        while True:
+            self.send({"x": "y" * 5000})
+    for _ in range(4):
+        threading.Thread(target=write, daemon=True).start()
+mcp.Server.close = close
+mcp.serve(Path("."))
+"""
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, input=b"", timeout=30,
+                          env={**os.environ, "PYTHONPATH": SRC}, capture_output=True)  # fmt: skip
+    assert done.returncode == 0, done.stderr[-500:]

@@ -251,3 +251,5 @@ def serve(root: Path, stdin=None, stdout=None) -> None:
     finally:
         hosts.CANCEL.set()
         server.close()
+        # Kept for good: Python aborts if a worker is still writing to stdout while it shuts down.
+        server.write_lock.acquire(timeout=5)
