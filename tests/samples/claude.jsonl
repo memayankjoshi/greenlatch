@@ -1,0 +1,3 @@
+{"type": "system", "subtype": "init", "session_id": "session-1"}
+{"type": "result", "subtype": "success", "is_error": false, "num_turns": 1, "result": "ready", "total_cost_usd": 0.0029714, "usage": {"input_tokens": 2, "cache_creation_input_tokens": 14846, "cache_read_input_tokens": 0, "output_tokens": 4}, "session_id": "session-1"}
+{"type": "system", "subtype": "ui_status", "session_id": "session-1"}

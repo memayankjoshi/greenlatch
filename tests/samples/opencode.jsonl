@@ -1,0 +1,3 @@
+{"type":"step_start","timestamp":1797940250974,"sessionID":"ses_1","part":{"id":"prt_1","sessionID":"ses_1","messageID":"msg_1","type":"step-start","snapshot":"0"}}
+{"type":"text","timestamp":1797940251292,"sessionID":"ses_1","part":{"id":"prt_1","sessionID":"ses_1","messageID":"msg_1","type":"text","text":"ready","time":{"start":1797940251269,"end":1797940251292}}}
+{"type":"step_finish","timestamp":1797940252600,"sessionID":"ses_1","part":{"id":"prt_1","sessionID":"ses_1","messageID":"msg_1","type":"step-finish","reason":"stop","snapshot":"0","cost":0,"tokens":{"input":11475,"output":3,"reasoning":48,"cache":{"read":0,"write":0}}}}

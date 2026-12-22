@@ -1,0 +1,2 @@
+{"event":"init","conversation_id":"conv-1","init":{"cwd":"/w","tools":[],"permission_mode":"accept-edits"}}
+{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"ready\n","duration_seconds":7.16,"num_turns":1,"usage":{"input_tokens":10415,"output_tokens":657,"thinking_tokens":616,"cache_read_tokens":8113,"total_tokens":11072}}}
