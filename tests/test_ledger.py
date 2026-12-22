@@ -2,6 +2,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -104,3 +106,17 @@ def test_events_are_json(tmp_path):
     led = Ledger(tmp_path)
     led.append("t", text="é\u2028")
     assert json.loads(lines(led)[0])["data"]["text"] == "é\u2028"
+
+
+def test_threads_can_store_the_same_text_at_once(tmp_path):
+    ledger, start = Ledger(tmp_path), threading.Barrier(8)
+
+    def put(text):
+        start.wait()
+        return ledger.put(text)
+
+    with ThreadPoolExecutor(8) as pool:
+        for n in range(40):
+            blobs = list(pool.map(put, [f"text {n}" * 500] * 8))
+            assert len(set(blobs)) == 1 and ledger.get(blobs[0]) == f"text {n}" * 500
+    assert not list((tmp_path / ".keel" / "blobs").glob("*.*"))  # no temporary files left

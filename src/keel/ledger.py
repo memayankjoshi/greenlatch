@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import time
+import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -113,7 +113,7 @@ class Ledger:
         blob = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
         target = self.blobs / blob
         if not target.exists():
-            temp = target.with_suffix(f".{os.getpid()}.{time.monotonic_ns()}")
+            temp = target.with_suffix(f".{secrets.token_hex(8)}")  # threads may store the same text
             temp.write_text(text, encoding="utf-8", errors="replace", newline="")
             try:
                 os.replace(temp, target)
