@@ -538,6 +538,69 @@ LOOP_OWNED_REASON = (
 )
 
 
-def loop_owned(command: str) -> str | None:
+_CHECKOUT = re.compile(_G + r"checkout\b([^;&|\n]*)")
+
+
+_SWITCHING = {
+    "-", "-b", "-B", "-d", "-t", "--orphan", "--detach", "--track", "--no-track", "--guess",
+}  # fmt: skip
+
+
+def _git_out(base: Path, *args: str) -> bytes | None:
+    """Stdout of git run without a shell and with a short limit; None when git cannot answer."""
+    import subprocess
+
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(base), *args], capture_output=True, timeout=5, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode in (0, 1) else None
+
+
+def _switches_branch(command: str, root: Path | None) -> bool:
+    """A `git checkout` other than restoring paths, optionally from one commit."""
+    base = Path(root) if root else Path.cwd()
+
+    def is_commit(word: str) -> bool | None:
+        out = _git_out(base, "rev-parse", "--verify", "--quiet", f"{word}^{{commit}}")
+        return None if out is None else bool(out.strip())
+
+    def is_path(word: str) -> bool:
+        return (base / word).exists() or bool(_git_out(base, "ls-files", "-z", "--", word))
+
+    for match in _CHECKOUT.finditer(command):
+        try:
+            args = shlex.split(match.group(1))
+        except ValueError:
+            return True
+        before, _, after = _partition(args)
+        if any(a in _SWITCHING or a.startswith(("--orphan", "--track")) for a in before):
+            return True
+        words = [a for a in before if not a.startswith("-")]
+        if "--" in args:  # `git checkout other --` still switches branch
+            if not after or len(words) > 1 or (words and not is_commit(words[0])):
+                return True
+        elif words:
+            first = is_commit(words[0])
+            if first is None:
+                return True
+            paths = words[1:] if first else words
+            if not paths or not all(is_path(w) for w in paths):
+                return True
+    return False
+
+
+def _partition(args: list[str]) -> tuple[list[str], bool, list[str]]:
+    if "--" not in args:
+        return args, False, []
+    at = args.index("--")
+    return args[:at], True, args[at + 1 :]
+
+
+def loop_owned(command: str, root: Path | None = None) -> str | None:
     """Extra rule for agents inside a run: why this git command is not theirs, or None."""
-    return LOOP_OWNED_REASON if LOOP_OWNED.search(command) else None
+    if LOOP_OWNED.search(command) or _switches_branch(command, root):
+        return LOOP_OWNED_REASON
+    return None

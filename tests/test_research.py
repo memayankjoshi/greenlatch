@@ -459,3 +459,13 @@ def test_verdict_stays_inside_a_table_row():
     reply = {"verdicts": [{"id": 0, "verdict": "unsupported"}]}
     judged = research._judge(Stub(reply), text, VERIFIED, "x")[0]
     assert judged.splitlines()[0] == "| model | 54% | [1] (not supported by the cited source) |"
+
+
+def test_elided_quote_parts_must_be_close_together():
+    near = "The new drug did not lower blood pressure. " + "Filler words go here. " * 3
+    far = "Filler words go here. " * 60
+    page = near + far + "Regular exercise was shown to lower blood pressure in adults."
+    assert research.quote_in("the new drug did not ... lower blood pressure.", page)
+    assert not research.quote_in("the new drug did not ... lower blood pressure in adults", page)
+    close = "The new drug did not help, " + "x " * 20 + "but exercise did lower blood pressure."
+    assert research.quote_in("the new drug did not ... exercise did lower blood pressure.", close)

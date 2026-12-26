@@ -248,6 +248,29 @@ def test_stop_lets_an_agent_hand_back_to_the_user(proj):
     assert call("claude", asked)[1] == {}
 
 
+def test_stop_is_not_released_by_only_mentioning_the_phrase(proj):
+    (proj / "greenlatch.toml").write_text("[checks]\nbad = \"python -c 'raise SystemExit(1)'\"\n")
+    (proj / "new.txt").write_text("x")
+    for i, said in enumerate((
+        "Done.\n\nGREENLATCH: BLOCKED is not applicable here; the goal was achievable.",
+        "I did not need to say GREENLATCH: BLOCKED for this.",
+        "GREENLATCH: BLOCKED <reason>",
+        "Updated a.txt.\n\nGreenlatch blocked `git stash`, so I edited the file directly.",
+    )):  # fmt: skip
+        out = call("claude", {"hook_event_name": "Stop", "cwd": str(proj), "session_id": f"m{i}",
+                              "last_assistant_message": said})[1]  # fmt: skip
+        assert out.get("decision") == "block", said
+
+
+def test_stop_lets_go_when_steps_follow_the_blocked_line(proj):
+    (proj / "greenlatch.toml").write_text("[checks]\nbad = \"python -c 'raise SystemExit(1)'\"\n")
+    (proj / "new.txt").write_text("x")
+    said = ("I need you.\nGREENLATCH: BLOCKED the tests need a running Postgres\nTo unblock me:\n"
+            "1. a\n2. b\n3. c\n4. d\nThen ask again.")
+    assert call("claude", {"hook_event_name": "Stop", "cwd": str(proj), "session_id": "k1",
+                           "last_assistant_message": said})[1] == {}  # fmt: skip
+
+
 def test_stop_holds_again_after_giving_up(proj):
     (proj / "greenlatch.toml").write_text("[checks]\nbad = \"python -c 'raise SystemExit(1)'\"\n")
     (proj / "new.txt").write_text("x")
@@ -273,28 +296,101 @@ def test_agy_read_tools(proj):
     assert call("agy", pre("agy", "grep_search", {"SearchPath": str(proj)}, proj))[1] == {}
 
 
+@pytest.fixture
+def two(tmp_path):
+    """A real repository with two commits, a.txt and b.txt tracked, and a branch `other`."""
+    git(tmp_path, "init", "-q")
+    for n in (1, 2):
+        (tmp_path / "a.txt").write_text(str(n))
+        (tmp_path / "b.txt").write_text(str(n))
+        git(tmp_path, "add", ".")
+        git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", str(n))
+    git(tmp_path, "branch", "other")
+    return tmp_path
+
+
 @pytest.mark.parametrize(
     "cmd",
     ["git stash", "git stash pop", "git -C x stash drop", "git push", "git config user.name x",
-     "git switch main", "git checkout -b new", "git worktree add ../w", "cd a && git stash"],
+     "git switch main", "git checkout -b new", "git checkout feature", "git checkout -f feature",
+     "git checkout nothere.txt", "git checkout -", "git worktree add ../w", "cd a && git stash",
+     "git checkout other --", "git checkout other -- ", "git checkout other", "git checkout -B n",
+     "git -C . checkout -", "git -c core.x=1 checkout -b n", "git checkout --orphan n",
+     "git checkout --detach", "git checkout --track origin/x", "git checkout HEAD",
+     "git checkout other -- ; git status"],
 )  # fmt: skip
-def test_edit_mode_blocks_git_state_the_loop_owns(cmd, proj, monkeypatch):
+def test_edit_mode_blocks_git_state_the_loop_owns(cmd, two, monkeypatch):
     monkeypatch.setenv("GREENLATCH_MODE", "edit")
-    out = call("claude", pre("claude", "Bash", {"command": cmd}, proj))[1]
+    out = call("claude", pre("claude", "Bash", {"command": cmd}, two))[1]
     assert "greenlatch manages branches" in out["hookSpecificOutput"]["permissionDecisionReason"]
     monkeypatch.delenv("GREENLATCH_MODE")
-    reason = call("claude", pre("claude", "Bash", {"command": cmd}, proj))[1]
+    reason = call("claude", pre("claude", "Bash", {"command": cmd}, two))[1]
     assert not reason or "greenlatch manages" not in json.dumps(reason)
 
 
 @pytest.mark.parametrize(
     "cmd",
     ["git stash list", "git stash show -p", "git config --get user.name", "git status",
-     "git checkout -- a.txt", "git commit -m 'stash the thing'"],
+     "git checkout -- a.txt", "git checkout a.txt", "git checkout HEAD~1 -- a.txt",
+     "git checkout HEAD -- a.txt", "git checkout HEAD a.txt", "git checkout gone.txt",
+     "git checkout HEAD gone.txt", "git checkout '*.txt'", "git checkout HEAD~1 -- gone.txt",
+     "git -C . checkout gone.txt", "git commit -m 'stash the thing'"],
 )  # fmt: skip
-def test_edit_mode_allows_read_only_git(cmd, proj, monkeypatch):
+def test_edit_mode_allows_read_only_git(cmd, two, monkeypatch):
+    (two / "gone.txt").write_text("x")
+    git(two, "add", "gone.txt")
+    git(two, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "g")
+    (two / "gone.txt").unlink()
     monkeypatch.setenv("GREENLATCH_MODE", "edit")
-    assert call("claude", pre("claude", "Bash", {"command": cmd}, proj))[1] is None
+    assert call("claude", pre("claude", "Bash", {"command": cmd}, two))[1] is None
+
+
+def test_checkout_is_refused_when_git_cannot_answer(proj, monkeypatch):
+    (proj / "a.txt").write_text("x")  # `.git` is an empty directory: git cannot answer
+    monkeypatch.setenv("GREENLATCH_MODE", "edit")
+    out = call("claude", pre("claude", "Bash", {"command": "git checkout a.txt"}, proj))[1]
+    assert "greenlatch manages branches" in out["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("event", ["PreToolUse", "Stop"])
+def test_hook_decides_while_the_ledger_is_locked(host, event, repo, monkeypatch):
+    import time
+
+    from greenlatch import ledger as ledger_module
+
+    if host == "opencode" and event == "Stop":
+        pytest.skip("opencode reports idle, not Stop")
+
+    def stuck(self):
+        raise OSError("lock held")
+
+    waits = []
+    real = ledger_module.Ledger.__init__
+
+    def init(self, workspace, wait=120):
+        waits.append(wait)
+        real(self, workspace, wait)
+
+    monkeypatch.setattr(ledger_module.Ledger, "_lock", stuck)
+    monkeypatch.setattr(ledger_module.Ledger, "__init__", init)
+    start = time.monotonic()
+    if event == "Stop":
+        (repo / "a.txt").write_text("changed")
+        monkeypatch.setattr("greenlatch.gate.run_checks", lambda *a, **k: _failed())
+        code, out, _ = stop(host, repo)
+        assert out and "greenlatch check" in json.dumps(out)
+    else:
+        code, out, _ = call(host, push(host, repo))
+        assert "deny" in json.dumps(out)
+    assert code == 0 and time.monotonic() - start < 5
+    assert waits and max(waits) <= 5  # hooks wait at most 5 s for the lock
+
+
+def _failed():
+    from greenlatch.gate import CheckResult
+
+    return CheckResult(False, "t", "exit 1", 1, "boom", "sig", 0.0)
 
 
 def test_unknown_tools_have_both_path_and_command_checked():

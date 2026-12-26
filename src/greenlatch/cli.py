@@ -174,6 +174,9 @@ def _log(root: Path, last: bool) -> int:
     if broken:
         print(f"The log was changed after it was written: first broken entry is line {broken}.")
         return 1
+    if ledger.torn():
+        print("The last log line is incomplete or changed: a write was cut off.")
+        return 1
     hosts: dict[str, list] = {}
     tasks: dict[str, str] = {}
     denied = 0

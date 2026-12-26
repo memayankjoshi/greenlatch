@@ -111,9 +111,13 @@ class Server:
     def handle(self, message) -> None:
         if not isinstance(message, dict) or "method" not in message:
             return self.reply(None, error={"code": -32600, "message": "invalid request"})
-        method, id, params = message["method"], message.get("id"), message.get("params") or {}
+        method, id, params = message["method"], message.get("id"), message.get("params")
         if "id" not in message:
             return  # notifications get no reply
+        if params is None:
+            params = {}
+        elif not isinstance(params, dict):
+            return self.reply(id, error={"code": -32602, "message": "params must be an object"})
         if method == "tools/call":
             threading.Thread(target=self.call_async, args=(id, params), daemon=True).start()
         elif method == "initialize":
@@ -138,11 +142,15 @@ class Server:
 
     def call_async(self, id, params) -> None:
         with self.slots:
-            name = params.get("name") if isinstance(params, dict) else None
-            if name not in TOOLS:
-                return self.reply(id, error={"code": -32602, "message": f"unknown tool: {name}"})
-            text, ok = self.call(name, params.get("arguments") or {})
-            self.reply(id, {"content": [{"type": "text", "text": text}], "isError": not ok})
+            try:
+                name = params.get("name")
+                if not isinstance(name, str) or name not in TOOLS:
+                    message = f"unknown tool: {name}"
+                    return self.reply(id, error={"code": -32602, "message": message})
+                text, ok = self.call(name, params.get("arguments") or {})
+                self.reply(id, {"content": [{"type": "text", "text": text}], "isError": not ok})
+            except Exception as error:  # every request gets exactly one reply
+                self.reply(id, error={"code": -32603, "message": f"internal error: {error}"})
 
     # ------------------------------------------------------------ tools
     def call(self, name: str, args) -> tuple[str, bool]:
@@ -153,15 +161,21 @@ class Server:
                 raise Denied(f"{name} is off: this session is read-only. Report what you found.")
             text, ok = getattr(self, f"tool_{name}")(**args), True
         except Denied as error:
-            self.ledger.append("denied", tool=name, reason=str(error))
+            self.log("denied", tool=name, reason=str(error))
             text, ok = f"denied: {error}", False
         except (ToolError, anchors.StaleAnchor, anchors.BadEdit, gate.ConfigError, OSError,
                 KeyError, TypeError) as error:
             text, ok = str(error.args[0] if isinstance(error, KeyError) else error), False
         except Exception as error:  # a bug must not kill the server
             text, ok = f"internal error: {type(error).__name__}: {error}", False
-        self.ledger.append("tool", name=name, ok=ok, seconds=round(time.monotonic() - started, 2))
+        self.log("tool", name=name, ok=ok, seconds=round(time.monotonic() - started, 2))
         return text, ok
+
+    def log(self, type: str, **data) -> None:
+        try:
+            self.ledger.append(type, **data)
+        except Exception:
+            pass  # the answer matters more than the log line
 
     def path(self, value: str, kind: str) -> Path:
         path = (self.root / value).resolve()
@@ -170,8 +184,9 @@ class Server:
         return path
 
     def tool_read(self, path, start=1, limit=400):
-        text = self.path(path, "read").read_text(encoding="utf-8", errors="replace")
-        total = len(text.splitlines())
+        raw = self.path(path, "read").read_bytes()
+        text = raw.decode("utf-8", "replace").removeprefix("\ufeff")  # split like anchors does
+        total = len(anchors._split(text))
         out = anchors.render(text, start, limit)
         more = f"\n[{total} lines in all; continue with start={start + limit}]"
         return out + (more if start + limit <= total else "")
@@ -247,7 +262,11 @@ def serve(root: Path, stdin=None, stdout=None) -> None:
             except ValueError:
                 server.reply(None, error={"code": -32700, "message": "parse error"})
                 continue
-            server.handle(message)
+            try:
+                server.handle(message)
+            except Exception as error:  # a bad request must not stop the server
+                if isinstance(message, dict) and "id" in message:
+                    server.reply(message["id"], error={"code": -32603, "message": str(error)})
     finally:
         hosts.CANCEL.set()
         server.close()

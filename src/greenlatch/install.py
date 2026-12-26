@@ -186,7 +186,7 @@ def _text_edit(root: Path, rel: str, block: str, add: bool, start: str, end: str
         new = _read(b)  # exactly what init made: restore the original bytes
         b.unlink()
     else:
-        new = pat.sub("", text, 1)
+        new = pat.sub(lambda m: m.group(1) or "", text, 1)  # keep one newline: no lines join
     if new.strip() or b.exists() or p.is_symlink():
         _write(p, new)
         return f"cleaned {rel}"

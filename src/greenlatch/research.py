@@ -197,6 +197,9 @@ def fetch_source(url: str) -> tuple[str, str]:
 
 # ---------------------------------------------------------------- quotes
 
+MAX_GAP = 200  # normalised characters an elision may skip; farther apart is not one quote
+
+
 def normalize(text: str) -> str:
     """Drop what copying a passage changes: case, spacing, dash and quote styles, Markdown marks."""
     text = unicodedata.normalize("NFKC", text).replace("\u00ad", "")
@@ -207,18 +210,18 @@ def normalize(text: str) -> str:
 
 
 def quote_in(quote: str, text: str) -> bool:
-    """True when every "..."-separated part occurs in the text, in order."""
+    """True when every "..."-separated part occurs in the text, in order and close together."""
     parts = [p.strip(" .,;:") for p in quote.replace("\u2026", "...").split("...")]
     parts = [p for p in parts if p]
     if sum(map(len, parts)) < MIN_QUOTE or any(len(p) < MIN_PART for p in parts):
         return False
-    text, pos = normalize(text), 0
+    text, pos = normalize(text), None
     for part in filter(None, map(normalize, parts)):
         # A number must match whole: "to 5" is no quote of "to 54%" or "to 5.7".
         before = r"(?<!\d)(?<!\d[.,])" if part[0].isdigit() else ""
         after = r"(?!\d)(?![.,]\d)" if part[-1].isdigit() else ""
-        found = re.compile(before + re.escape(part) + after).search(text, pos)
-        if not found:
+        found = re.compile(before + re.escape(part) + after).search(text, pos or 0)
+        if not found or (pos is not None and found.start() - pos > MAX_GAP):
             return False
         pos = found.end()
     return True

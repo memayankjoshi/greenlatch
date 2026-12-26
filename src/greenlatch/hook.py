@@ -129,6 +129,20 @@ def _tree_state(root: Path) -> tuple[bool, str, str]:
     return bool(status.strip()), h.hexdigest(), head.decode()
 
 
+def _ledger(root: Path):
+    """A ledger for a hook: waits at most 5 s for the lock, and a failed note is dropped."""
+    from .ledger import Ledger
+
+    class HookLedger(Ledger):
+        def append(self, type: str, **data) -> dict:
+            try:
+                return super().append(type, **data)
+            except Exception:  # noqa: BLE001  the decision matters more than its record
+                return {}
+
+    return HookLedger(root, wait=5)
+
+
 def _state_path(root: Path) -> Path:
     return root / ".greenlatch" / "stop-state.json"
 
@@ -142,10 +156,8 @@ def _save(path: Path, state: dict) -> None:
 
 def _stop(host: str, root: Path, session: str, said: str, stdout, stderr) -> None:
     from . import gate
-    from .ledger import Ledger
-
     config = gate.load(root)
-    if not config.checks or "GREENLATCH: BLOCKED" in said[-1000:]:  # the agent hands back to the user
+    if not config.checks or gate.blocked_reason(said, 15):  # the agent hands back to the user
         return _emit(host, stdout, "pass")
     changed, tree, head = _tree_state(root)
     path = _state_path(root)
@@ -161,7 +173,7 @@ def _stop(host: str, root: Path, session: str, said: str, stdout, stderr) -> Non
             return _emit(host, stdout, "pass")
         if state["head"] == head:
             return _emit(host, stdout, "pass")
-    ledger = Ledger(root)
+    ledger = _ledger(root)
     result = gate.run_checks(root, config.checks, ledger, config.limits.check_minutes)
     blocks = state.get("blocks", {}).get(session or "-", 0) + 1 if not result.ok else 0
     gave_up = not result.ok and blocks >= MAX_BLOCKS
@@ -204,17 +216,15 @@ def _gate(host: str, data: dict, stdout) -> None:
             reason = (
                 f"This run is read-only: you cannot run commands or change files ({value[:80]})."
             )
-        elif kind == "shell" and mode == "edit" and loop_owned(value):
-            reason = loop_owned(value)
+        elif kind == "shell" and mode == "edit" and loop_owned(value, root):
+            reason = loop_owned(value, root)
         else:
             if kind != "shell" and not os.path.isabs(value):
                 value = os.path.join(cwd or str(root), value)
             reason = decide(kind, value, root, rules)
         if reason:
             try:
-                from .ledger import Ledger
-
-                Ledger(root).append(
+                _ledger(root).append(
                     "denied", host=host, tool=tool, kind=kind, value=value[:300], reason=reason
                 )
             except Exception:  # noqa: BLE001  the denial matters more than its record

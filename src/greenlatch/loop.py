@@ -24,12 +24,11 @@ from pathlib import Path
 
 from . import hosts as hostmod
 from .gate import CheckResult, Config, ConfigError, Guard, Task, run_checks, signature
+from .gate import blocked_reason as _blocked
 from .hosts import Host, Result, Usage, get, record
 from .ledger import Ledger
 
-BLOCKED = re.compile(r"GREENLATCH:?\s*BLOCKED\b[\s:*_`]*(.*)", re.I)
 RACE_BRANCH = "greenlatch-race"
-MARKDOWN = "*_`#- \t"
 # Config that can change what a check means; a passing change that touches it needs a human look.
 SENSITIVE = ("pyproject.toml", "setup.cfg", "package.json", "tsconfig*.json", "Cargo.toml",
              "build.gradle*", "pom.xml", "Makefile", "vite.config.*", "deno.json*",
@@ -99,8 +98,11 @@ def _diff(root: Path, tree: str, *flags: str) -> str:
 
 
 def _lines(root: Path, old: str, new: str) -> int:
-    rows = (row.split("\t")[0] for row in _git(root, *_DIFF, "--numstat", old, new).splitlines())
-    return sum(int(n) for n in rows if n.isdigit())
+    total = 0
+    for row in _git(root, *_DIFF, "--numstat", old, new).splitlines():
+        for n in row.split("\t")[:2]:
+            total += int(n) if n.isdigit() else 100_000  # a binary file shows "-": large, not zero
+    return total
 
 
 def _ref(root: Path) -> str:
@@ -119,16 +121,6 @@ def _refs(root: Path) -> dict[str, str]:
 def _sensitive(root: Path, tree: str) -> list[str]:
     names = _diff(root, tree, "--name-only").splitlines()
     return [n for n in names if any(fnmatch.fnmatch(n.rsplit("/", 1)[-1], g) for g in SENSITIVE)]
-
-
-def _blocked(text: str) -> str | None:
-    """The reason from a `GREENLATCH: BLOCKED` line among the last five lines of a reply."""
-    for line in [line for line in text.splitlines() if line.strip()][-5:]:
-        if match := BLOCKED.match(line.lstrip("> ").strip(MARKDOWN)):
-            reason = match.group(1).strip(MARKDOWN)
-            if reason != "<reason>":  # the rule quoted back, not a verdict
-                return reason or "no reason given"
-    return None
 
 
 def _dirty(root: Path) -> list[str]:
@@ -202,6 +194,7 @@ class _Job:
         self.guard = Guard(root, config.rules.frozen, task.thaw, self.checks.values())
         self.ref, self.base = _ref(root), _git(root, "rev-parse", "HEAD").strip()
         self.refs = _refs(root)
+        self.switched: list[str] = []
         self.start, self.attempts, self.usage, self.usd = time.monotonic(), 0, Usage(), 0.0
 
     def call(self, host: Host, prompt: str, mode: str = "edit", session: str | None = None):
@@ -227,6 +220,8 @@ class _Job:
         """A host that committed or switched branch is undone: greenlatch makes the only commit."""
         if (_ref(self.root), _git(self.root, "rev-parse", "HEAD").strip()) == (self.ref, self.base):
             return
+        if (now := _ref(self.root)) != self.ref and now not in self.switched:
+            self.switched.append(now or "a detached commit")
         if self.ref:
             _git(self.root, "symbolic-ref", "HEAD", self.ref)
             _git(self.root, "update-ref", self.ref, self.base)
@@ -253,6 +248,8 @@ class _Job:
         moved = sorted(k for k in now.keys() | self.refs.keys() if now.get(k) != self.refs.get(k))
         if moved := [k for k in moved if k != self.ref]:  # never undone: the user may be working
             reason += f" (branches changed during the run: {', '.join(moved)})"
+        if self.switched:
+            reason += f" (switched to {', '.join(self.switched)}; its files may be in the tree)"
         return Outcome(self.task.id, status, reason, host, self.attempts, seconds,
                        self.usd, self.usage, commit, review)  # fmt: skip
 
@@ -415,9 +412,14 @@ def _review(job: _Job, author: Host, session: str | None, tree: str, touched: li
     if job.budget.done():
         return tree, f"asked for changes: {listed}; no fix round, {job.budget.why()}"
     fix = f"Goal: {job.task.goal}\nA reviewer found blocking defects:\n- " + "\n- ".join(found)
-    job.call(author, fix + "\nFix them, keep the checks passing, and do not commit.",
-             "edit", session)  # fmt: skip
+    before = _snap(job.root)
+    res = job.call(author, fix + "\nFix them, keep the checks passing, and do not commit.",
+                   "edit", session)  # fmt: skip
     job.guard.restore()
+    if _snap(job.root) == before:  # files changed despite an error: still checked
+        _put_back(job.root, tree)
+        return tree, (f"asked for changes: {listed}; no fix ({res.error or 'no change made'}), "
+                      "kept the passing tree")  # fmt: skip
     if job.check().ok:
         return _snap(job.root), (
             f"asked for changes: {listed}; the fix round passed the checks (not reviewed again)"

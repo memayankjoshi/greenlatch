@@ -7,7 +7,7 @@ import pytest
 from greenlatch import hosts as hostmod
 from greenlatch.gate import Config, Guard, Limits, Task
 from greenlatch.ledger import Ledger
-from greenlatch.loop import LoopError, _blocked, race, run
+from greenlatch.loop import LoopError, _blocked, _lines, race, run
 from greenlatch.policy import decide
 
 PRELUDE = """
@@ -207,6 +207,16 @@ def test_review_fix_that_breaks_checks_restores_passing_tree(env):
     assert not git(env.work, "status", "--porcelain")
 
 
+@pytest.mark.parametrize(
+    "code", ["write(want) if n == 1 else sys.exit(1)", "write(want) if n == 1 else None"]
+)
+def test_review_fix_round_that_did_nothing_is_reported(env, code):
+    (out,) = env.run({"x": env.host("x", code), "r": env.host("r", REVIEW)}, review="r")
+    assert out.status == "passed" and "not reviewed again" not in out.review
+    assert "no fix" in out.review and "kept the passing tree" in out.review
+    assert (env.work / "a.txt").read_text() == "42"
+
+
 def test_reviewer_error_never_fails_the_task(env):
     hosts = {"x": env.host("x", GOOD), "r": [sys.executable, "-c", "import sys; sys.exit(2)"]}
     (out,) = env.run(hosts, review="r")
@@ -298,6 +308,33 @@ def test_blocked_line_forms():
     assert _blocked("did stuff\n**GREENLATCH: BLOCKED** needs a key") == "needs a key"
     assert _blocked("`GREENLATCH: BLOCKED no network`") == "no network"
     assert _blocked("GREENLATCH: BLOCKED <reason>") is None
+    for said in (  # saying it does not apply is not giving up; the first one is from a real run
+        "GREENLATCH: BLOCKED is not applicable here; the goal was achievable.",
+        "GREENLATCH: BLOCKED - not needed, all checks pass",
+        "GREENLATCH: BLOCKED does not apply.",
+        "GREENLATCH: BLOCKED isn't necessary because the task is done",
+        "GREENLATCH: BLOCKED n/a",
+        "GREENLATCH: BLOCKED: none",
+        "GREENLATCH: BLOCKED No.",
+        "GREENLATCH: BLOCKED not applicable here, because the goal was achievable",
+        "Greenlatch blocked `git stash`, so I edited the file directly.",
+        "greenlatch: blocked needs a key",
+        "GREENLATCH BLOCKED needs a key",
+    ):
+        assert _blocked(said) is None, said
+    for reason in (  # real reasons that contain a negation
+        "is not possible without an API key",
+        "the patch does not apply",
+        "does not apply the migration: no database",
+        "not applicable licence blocks the download",
+        "none of the mirrors respond",
+        "no network",
+        "No - the sandbox has no network, so pip cannot install requests",
+        "no-network sandbox: pip cannot install requests",
+        "No: the STRIPE_KEY secret is not set",
+        "none: the DATABASE_URL secret is not set",
+    ):
+        assert _blocked("GREENLATCH: BLOCKED " + reason) == reason
     assert _blocked("rule: GREENLATCH: BLOCKED x\n" + "\n".join("line" for _ in range(6))) is None
 
 
@@ -483,3 +520,29 @@ def test_refuses_to_start_below_the_top_folder(env):
                   lambda: race(sub, config, env.ledger, env.task())):  # fmt: skip
         with pytest.raises(LoopError, match="top folder"):
             start()
+
+
+def test_race_counts_deleted_and_binary_lines(env):
+    def commit(name, body):
+        (env.work / name).write_bytes(body)
+        git(env.work, "add", "-A")
+        git(env.work, "commit", "-qm", name)
+        return git(env.work, "rev-parse", "HEAD")
+
+    base = commit("big.txt", b"x\n" * 200)
+    cut = commit("big.txt", b"y\n")
+    binary = commit("img.bin", bytes(range(256)) * 4)
+    assert _lines(env.work, base, cut) == 201
+    assert _lines(env.work, cut, binary) > 1000
+
+
+def test_checkout_of_another_branch_is_undone_and_reported(env):
+    git(env.work, "checkout", "-q", "-b", "feature")
+    (env.work / "wip.py").write_text("x = 1\n")
+    git(env.work, "add", "-A")
+    git(env.work, "commit", "-qm", "wip")
+    git(env.work, "checkout", "-q", "main")
+    code = ("import subprocess\n"
+            "subprocess.run(['git', 'checkout', '-q', 'feature'], check=True)\nwrite(want)")
+    (out,) = env.run({"x": env.host("x", code)})
+    assert "switched to refs/heads/feature" in out.reason

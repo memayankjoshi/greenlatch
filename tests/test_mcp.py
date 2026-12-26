@@ -236,3 +236,52 @@ mcp.serve(Path("."))
     done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, input=b"", timeout=30,
                           env={**os.environ, "PYTHONPATH": SRC}, capture_output=True)  # fmt: skip
     assert done.returncode == 0, done.stderr[-500:]
+
+
+def test_torn_ledger_still_gets_a_reply(project):
+    client, root = project
+    client.call("read", path="a.txt")
+    with open(root / ".greenlatch" / "events.jsonl", "ab") as handle:
+        handle.write(b'{"seq": 9, "ts"')
+    text, error = client.call("read", path="a.txt")
+    assert "one" in text and not error
+    assert (root / ".greenlatch" / "events.jsonl").read_bytes().endswith(b"\n")
+
+
+def test_ledger_failure_still_gets_a_reply(project):
+    client, root = project
+    (root / ".greenlatch" / "events.jsonl").unlink(missing_ok=True)
+    (root / ".greenlatch" / "events.jsonl").mkdir()  # every ledger write now fails
+    reply = client.ask("tools/call", {"name": "read", "arguments": {"path": "a.txt"}})
+    assert reply["result"]["content"][0]["text"].startswith("1:")
+    assert client.ask("ping")["result"] == {"resultType": "complete"}
+
+
+@pytest.mark.parametrize("method", ["initialize", "tools/call", "tools/list", "ping"])
+def test_malformed_params_get_invalid_params(project, method):
+    client, _ = project
+    assert client.ask(method, [1])["error"]["code"] == -32602
+    assert client.ask("ping")["result"] == {"resultType": "complete"}
+
+
+def test_unhashable_tool_name_gets_a_reply(project):
+    client, _ = project
+    assert client.ask("tools/call", {"name": ["read"]})["error"]["code"] == -32602
+    assert client.ask("tools/call", {"name": "read", "arguments": [1]})["result"]["isError"]
+
+
+def test_notifications_get_no_reply(project):
+    client, _ = project
+    client.send("tools/call", {"name": "read", "arguments": {"path": "a.txt"}}, id=None)
+    client.send("initialize", [1], id=None)
+    assert client.ask("ping")["result"] == {"resultType": "complete"}
+
+
+def test_read_and_edit_count_a_lone_carriage_return_alike(project):
+    client, root = project
+    (root / "cr.txt").write_bytes(b"x\rx\nx\nend\n")
+    text, _ = client.call("read", path="cr.txt")
+    assert text.count("\n") == 2  # three lines: the lone CR stays inside the first
+    at = text.split("\n")[1].split("|")[0]
+    client.call("edit", path="cr.txt", edits=[{"op": "replace", "at": at, "text": "CHANGED"}])
+    assert (root / "cr.txt").read_bytes() == b"x\rx\nCHANGED\nend\n"

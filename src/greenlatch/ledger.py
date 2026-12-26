@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import secrets
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -25,7 +26,8 @@ def _digest(prev: str, body: dict) -> str:
 
 
 class Ledger:
-    def __init__(self, workspace: Path | str):
+    def __init__(self, workspace: Path | str, wait: float = 120):
+        self.wait = wait  # seconds to wait for the lock; hooks must not outlast their own timeout
         self.root = Path(workspace) / STATE_DIR
         self.path = self.root / "events.jsonl"
         self.blobs = self.root / "blobs"
@@ -40,9 +42,18 @@ class Ledger:
             if os.name == "nt":
                 import msvcrt
 
-                # LK_LOCK gives up after 10 s; that is long enough for a one-line append.
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                # LK_LOCK gives up after 10 s and loses to writers that slip in between;
+                # poll instead.
+                deadline = time.monotonic() + self.wait
+                while True:
+                    handle.seek(0)
+                    try:
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        if time.monotonic() > deadline:
+                            raise
+                        time.sleep(0.02)
                 try:
                     yield
                 finally:
@@ -51,8 +62,36 @@ class Ledger:
             else:
                 import fcntl
 
-                fcntl.flock(handle, fcntl.LOCK_EX)
+                deadline = time.monotonic() + self.wait
+                while True:
+                    try:
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except OSError:
+                        if time.monotonic() > deadline:
+                            raise
+                        time.sleep(0.02)
                 yield
+
+    def torn(self) -> bool:
+        """True when the last line is unfinished (a killed process or a full disk)."""
+        if not self.path.exists() or not self.path.stat().st_size:
+            return False
+        with open(self.path, "rb") as handle:
+            handle.seek(-1, os.SEEK_END)
+            return handle.read(1) != b"\n"
+
+    def _set_aside(self) -> dict | None:
+        """Under the lock: move an unfinished last line to a side file and note it in the chain."""
+        if not self.torn():
+            return None
+        with open(self.path, "r+b") as handle:
+            data = handle.read()
+            cut = data.rfind(b"\n") + 1
+            handle.truncate(cut)
+        side = f"torn-{secrets.token_hex(4)}.part"
+        (self.root / side).write_bytes(data[cut:])
+        return {"file": side, "bytes": len(data) - cut}
 
     def _last(self) -> dict | None:
         if not self.path.exists():
@@ -69,24 +108,32 @@ class Ledger:
 
     def append(self, type: str, **data) -> dict:
         with self._lock():
-            last = self._last()
-            body = {
-                "seq": last["seq"] + 1 if last else 0,
-                "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
-                "type": type,
-                "data": data,
-            }
-            prev = last["hash"] if last else GENESIS
-            event = {**body, "prev": prev, "hash": _digest(prev, body)}
-            with open(self.path, "a", encoding="utf-8", newline="\n") as handle:
-                handle.write(json.dumps(event, ensure_ascii=False) + "\n")
-            return event
+            aside = self._set_aside()
+            if aside:
+                self._write("torn", **aside)
+            return self._write(type, **data)
+
+    def _write(self, type: str, **data) -> dict:
+        last = self._last()
+        body = {
+            "seq": last["seq"] + 1 if last else 0,
+            "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
+            "type": type,
+            "data": data,
+        }
+        prev = last["hash"] if last else GENESIS
+        event = {**body, "prev": prev, "hash": _digest(prev, body)}
+        with open(self.path, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+        return event
 
     def events(self, type: str | None = None) -> Iterator[dict]:
         if not self.path.exists():
             return
         with open(self.path, encoding="utf-8") as handle:
             for line in handle:
+                if not line.endswith("\n"):
+                    return  # an unfinished last line; see torn()
                 event = json.loads(line)
                 if type is None or event["type"] == type:
                     yield event
@@ -98,6 +145,12 @@ class Ledger:
             return None
         with open(self.path, encoding="utf-8") as handle:
             for number, line in enumerate(handle, 1):
+                if not line.endswith("\n"):
+                    try:  # complete JSON without its newline: changed, not cut short
+                        json.loads(line)
+                    except ValueError:
+                        return None  # an unfinished last line is not tampering; see torn()
+                    return number
                 try:
                     event = json.loads(line)
                     body = {key: event[key] for key in ("seq", "ts", "type", "data")}

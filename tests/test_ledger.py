@@ -120,3 +120,73 @@ def test_threads_can_store_the_same_text_at_once(tmp_path):
             blobs = list(pool.map(put, [f"text {n}" * 500] * 8))
             assert len(set(blobs)) == 1 and ledger.get(blobs[0]) == f"text {n}" * 500
     assert not list((tmp_path / ".greenlatch" / "blobs").glob("*.*"))  # no temporary files left
+
+
+def _tear(led):
+    with open(led.path, "ab") as handle:
+        handle.write(b'{"seq": 2, "ts": "20')
+
+
+def test_torn_tail_is_kept_aside_and_the_chain_continues(tmp_path):
+    led = Ledger(tmp_path)
+    for i in range(2):
+        led.append("t", i=i)
+    _tear(led)
+    assert led.torn() and [e["seq"] for e in led.events()] == [0, 1]
+    nxt = led.append("t", i=2)
+    assert nxt["seq"] == 3 and led.verify() is None and not led.torn()
+    note = [e for e in led.events() if e["type"] == "torn"][0]
+    side = led.root / note["data"]["file"]
+    assert side.read_bytes() == b'{"seq": 2, "ts": "20' and note["seq"] == 2
+    assert nxt["prev"] == note["hash"]
+
+
+def test_torn_tail_is_reported_by_verify_but_tampering_still_is(tmp_path):
+    led = Ledger(tmp_path)
+    for i in range(3):
+        led.append("t", i=i)
+    _tear(led)
+    assert led.verify() is None and led.torn()
+    rows = led.path.read_bytes().split(b"\n")
+    rows[1] = rows[1].replace(b'"i": 1', b'"i": 9')
+    led.path.write_bytes(b"\n".join(rows))
+    assert led.verify() == 2
+
+
+def test_changed_last_line_without_newline_is_not_called_harmless(tmp_path):
+    led = Ledger(tmp_path)
+    for i in range(3):
+        led.append("t", i=i)
+    raw = led.path.read_bytes()
+    led.path.write_bytes(raw[:-1])  # the last line is complete JSON, only its newline is gone
+    assert led.verify() == 3 and led.torn()
+    led.append("t", i=3)  # the bytes are kept aside, not lost
+    assert next(led.root.glob("torn-*.part")).read_bytes() == raw.splitlines()[-1]
+
+
+def test_lock_wait_is_a_parameter(tmp_path):
+    import time
+
+    led = Ledger(tmp_path, wait=0.2)
+    with led._lock():
+        other = Ledger(tmp_path, wait=0.2)
+        start = time.monotonic()
+        with pytest.raises(OSError), other._lock():
+            pass
+        assert time.monotonic() - start < 3
+
+
+@pytest.mark.skipif(os.name != "nt", reason="msvcrt locking is Windows only")
+def test_windows_lock_waits_instead_of_giving_up(tmp_path, monkeypatch):
+    import msvcrt
+
+    real, busy = msvcrt.locking, [30]
+
+    def locking(fd, mode, size):
+        if mode != msvcrt.LK_UNLCK and busy[0] > 0:
+            busy[0] -= 1
+            raise OSError(36, "Resource deadlock avoided")  # what a lost LK_LOCK retry raises
+        return real(fd, mode, size)
+
+    monkeypatch.setattr(msvcrt, "locking", locking)
+    assert Ledger(tmp_path).append("t")["seq"] == 0 and busy[0] == 0

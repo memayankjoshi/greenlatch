@@ -80,3 +80,12 @@ def test_hook_reads_utf8_whatever_the_console_code_page(tmp_path):
     r = subprocess.run([sys.executable, "-m", "greenlatch", "hook", "claude"], env=env, check=False,
                        input=data, capture_output=True)  # fmt: skip
     assert b'"deny"' in r.stdout
+
+
+def test_log_reports_a_torn_tail(project, capsys):
+    assert main(["check"]) == 1
+    with open(project / ".greenlatch" / "events.jsonl", "ab") as handle:
+        handle.write(b'{"seq"')
+    capsys.readouterr()
+    assert main(["log"]) == 1
+    assert "incomplete or changed" in capsys.readouterr().out

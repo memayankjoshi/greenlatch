@@ -330,3 +330,32 @@ def test_windows_line_endings_do_not_hide_greenlatchs_own_files(tmp_path):
     skill.write_bytes(skill.read_bytes().replace(b"\n", b"\r\n"))
     remove(tmp_path, ["claude"])
     assert not skill.exists()
+
+
+@pytest.mark.parametrize("nl", ["\n", "\r\n"])
+@pytest.mark.parametrize("where", ["start", "middle", "end"])
+def test_remove_never_joins_the_users_lines(tmp_path, nl, where):
+    init(tmp_path, ["codex"])
+    path = tmp_path / "AGENTS.md"
+    block = path.read_bytes().decode().replace("\r\n", "\n").replace("\n", nl)
+    above, below = f"# My rules{nl}", f"Use tabs.{nl}"
+    text = {"start": block + below, "middle": above + block + below, "end": above + block}[where]
+    path.write_bytes(text.encode())
+    remove(tmp_path, ["codex"])
+    left = path.read_bytes().decode()
+    lines = [line for line in left.replace("\r\n", "\n").split("\n") if line]
+    assert lines == {"start": ["Use tabs."], "middle": ["# My rules", "Use tabs."], "end": ["# My rules"]}[where]
+    assert left.count("\n") == left.count(nl)  # the line endings stayed as they were
+
+
+@pytest.mark.parametrize("where", ["start", "middle", "end"])
+def test_remove_keeps_toml_valid(tmp_path, where):
+    init(tmp_path, ["codex"])
+    path = tmp_path / ".codex" / "config.toml"
+    block = path.read_text(encoding="utf-8")
+    above, below = 'model = "o3"\n', '[profiles.x]\nmodel = "y"\n'
+    path.write_text({"start": block + below, "middle": above + block + below, "end": above + block}[where], encoding="utf-8")
+    remove(tmp_path, ["codex"])
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert "greenlatch" not in json.dumps(data)
+    assert ("model" in data) == (where != "start") and ("profiles" in data) == (where != "end")

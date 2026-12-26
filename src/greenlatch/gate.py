@@ -206,6 +206,26 @@ _VOLATILE = [
 ]
 
 
+BLOCKED = re.compile(r"GREENLATCH:\s*BLOCKED\b[\s:*_`]*(.*)")
+MARKDOWN = "*_`#- \t"
+# "BLOCKED is not applicable here" is not giving up; "is not possible without a key" is.
+NOT_BLOCKED = re.compile(
+    r"(?:(?:(?:is|was)\s+not|(?:is|was)n['\u2019]t|not)\s+(?:applicable|needed|necessary|required|relevant)"
+    r"|(?:does\s+not|doesn['\u2019]t)\s+apply)"
+    r"(?:\s+here)?\s*(?:$|[.,;:!(\u2013\u2014-]|(?:because|since|as)\b)"
+    r"|(?:n/a|none|no)\s*[.!]?\s*$", re.I)  # fmt: skip
+
+
+def blocked_reason(text: str, lines: int = 5) -> str | None:
+    """The reason from a `GREENLATCH: BLOCKED` line among the last `lines` lines of a reply."""
+    for line in [line for line in text.splitlines() if line.strip()][-lines:]:
+        if match := BLOCKED.match(line.lstrip("> ").strip(MARKDOWN)):
+            reason = match.group(1).strip(MARKDOWN)
+            if reason != "<reason>" and not NOT_BLOCKED.match(reason):  # quoted back, or denied
+                return reason or "no reason given"
+    return None
+
+
 def signature(output: str, root: Path | None = None) -> str:
     if root is not None:
         for form in (str(root), root.as_posix()):
