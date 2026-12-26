@@ -23,6 +23,8 @@ uv tool install git+https://github.com/memayankjoshi/greenlatch
 
 `pipx install git+https://github.com/memayankjoshi/greenlatch` works too. You also need git and at least one agent CLI that is already logged in. `greenlatch doctor` shows what it found.
 
+Install it as a tool, not inside a project's virtual environment. Otherwise `greenlatch` may not be on PATH, and `greenlatch init` has to write a path into the project that only works on your machine.
+
 ## Use
 
 **Work until the check passes.** Starts from a clean git tree, works on a new branch, never pushes.
@@ -37,13 +39,13 @@ greenlatch run "Fix the timezone bug in the invoice export" --check "pytest test
 greenlatch run "Add rate limiting to login" --hosts claude:haiku,codex,claude:opus#high --review codex
 ```
 
-**Race.** Each host works in its own clone of the repo. The smallest passing change wins. A clone has no ignored files such as `node_modules` or `.venv`, so the check has to install what it needs.
+**Race.** Each host works in its own clone of the repo. The smallest passing change wins. A clone has no ignored files such as `node_modules` or `.venv`, so the check has to install what it needs. A race needs at least two hosts, from `--hosts` or from `[hosts].build`.
 
 ```bash
 greenlatch race "Make the parser handle nested quotes" --check "npm ci && npm test" --hosts claude,opencode
 ```
 
-**Research with checked quotes.** greenlatch downloads every cited page itself and drops claims whose quote is not on the page. What it could not check is listed in the report.
+**Research with checked quotes.** greenlatch downloads every cited page itself and drops claims whose quote is not on the page. What it could not check is listed in the report. This calls a logged-in agent straight away and uses its quota.
 
 ```bash
 greenlatch research "What changed in HTTP/3 prioritization since RFC 9218?" --tier 2
@@ -55,6 +57,8 @@ greenlatch research "What changed in HTTP/3 prioritization since RFC 9218?" --ti
 greenlatch init        # greenlatch remove takes it out again; greenlatch.toml and .greenlatch/ stay
 ```
 
+`init` adds new files, and `greenlatch run` needs a clean working tree, so commit or stash them before your first run. If `init` says that a path is machine-specific, don't commit the files that contain it.
+
 - Destructive commands and reads of credential files are refused, by the same rules in every agent.
 - After changing something, the agent cannot finish its turn while the checks in `greenlatch.toml` fail. greenlatch lets go after the third failure in a row, or when the agent ends with `GREENLATCH: BLOCKED <reason>` to ask you. This works in Claude Code and is built for Codex and agy. It does not work in one-shot `opencode run`, and is untested in interactive OpenCode.
 - Six small tools over MCP: `read` and `edit` with line hashes, `run` with trimmed output, `blob` to look up the full output, `check`, and `consult` to ask a different agent.
@@ -63,7 +67,7 @@ Codex asks you to trust the hooks once, under `/hooks`.
 
 ## Configure
 
-Everything is optional. `greenlatch init` writes a starter `greenlatch.toml`.
+Everything is optional. `greenlatch init` writes a starter `greenlatch.toml`. If it finds no test command, `[checks]` is empty: add one there, or pass `--check` on the command line.
 
 ```toml
 [checks]                      # run for every task, in order
